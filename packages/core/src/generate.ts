@@ -612,7 +612,7 @@ export function validate(schema: DataSchemaT, data: Dataset, opts: { skipLlm?: b
       if (col.minPerParent !== undefined && parentKeys) {
         for (const key of parentKeys) {
           if ((children.get(key) ?? 0) < col.minPerParent) {
-            bad.push(`${tname}.${cname}: fewer than ${col.minPerParent} children for parent ${String(key)}`);
+            push(`${tname}.${cname}: fewer than ${col.minPerParent} children for parent ${String(key)}`);
           }
         }
       }

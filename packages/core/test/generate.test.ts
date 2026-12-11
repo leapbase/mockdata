@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CycleError, generate, generationLevels, parseSchema, planGeneration, SchemaError } from "../src/index.js";
+import { CycleError, generate, generationLevels, parseSchema, planGeneration, SchemaError, validate, ValidationError } from "../src/index.js";
 
 const schema = {
   seed: 42,
@@ -148,6 +148,25 @@ describe("cardinality", () => {
   it("rejects minimums above the maximum and on non-foreign keys", () => {
     expect(() => parseSchema(rel({ minPerParent: 3, maxPerParent: 2 }))).toThrow(/minPerParent.*maxPerParent/);
     expect(() => parseSchema({ tables: { t: { rows: 1, columns: { n: { type: "integer", minPerParent: 1 } } } } })).toThrow(/only applies to foreign keys/);
+  });
+
+  it("validate throws when a parent has fewer than minPerParent children", () => {
+    const parsed = parseSchema(rel({ minPerParent: 2 }, 2, 4));
+    const data = { users: [{ id: 1 }, { id: 2 }], profiles: [{ user_id: 1 }, { user_id: 1 }] };
+    expect(() => validate(parsed, data)).toThrow(/1 constraint violation\(s\):\n  profiles\.user_id: fewer than 2 children for parent 2/);
+  });
+
+  it("validate counts minPerParent violations in the total and caps the kept list", () => {
+    const parsed = parseSchema(rel({ minPerParent: 1 }, 150, 150));
+    const data = { users: Array.from({ length: 150 }, (_, i) => ({ id: i + 1 })), profiles: [] };
+    try {
+      validate(parsed, data);
+      expect.unreachable("validate should throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(ValidationError);
+      expect((err as ValidationError).violations).toHaveLength(100);
+      expect((err as Error).message).toMatch(/^150 constraint violation\(s\):/);
+    }
   });
 });
 
