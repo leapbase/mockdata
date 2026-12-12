@@ -110,6 +110,13 @@ const allowedPaths = cfg.allowedPaths ?? ["packages/core/src/**", "packages/core
 const heldoutDir = cfg.heldoutDir ? abs(cfg.heldoutDir) : null;
 const workRoot = abs(opt("--work-root") || cfg.workRoot || join(homedir(), "mockdata-rsi-runs", runId));
 const graderArgs = cfg.graderArgs ?? []; // e.g. ["--seeds", "5"]
+// Which grader to run (relative to each worktree) and how to build before
+// grading. Defaults preserve the Phase 0-3 core loop; the infer loop sets
+// graderScript: scripts/rsi/infer-grader.mjs and builds core+inputs.
+const graderScript = cfg.graderScript ?? "scripts/rsi/grader.mjs";
+if (typeof graderScript !== "string" || graderScript.startsWith("/") || graderScript.split("/").includes("..")) die(`graderScript must be a repo-relative path`);
+const buildCommands = cfg.buildCommands ?? [["npx", "tsc", "-p", "packages/core"]];
+if (!Array.isArray(buildCommands) || buildCommands.some((c) => !Array.isArray(c) || !c.length || c.some((x) => typeof x !== "string"))) die(`buildCommands must be an array of argv arrays`);
 
 const nodes = (cfg.nodes ?? []).map((n, i) => {
   if (!n?.id || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n.id)) die(`nodes[${i}].id missing/invalid`);
@@ -144,6 +151,7 @@ if (DRY_RUN) {
   console.log(`  budgets:         maxNodes=${budgets.maxNodes} workerTimeout=${budgets.workerTimeoutMinutes}m wallClock=${budgets.wallClockMinutes}m usdCap=${budgets.usdCap ?? "(none, recorded only)"}`);
   console.log(`  promotion:       margin >= +${promotionMargin}, category regression bar ${regressionBar} (performance ${performanceRegressionBar}), combineTop=${combineLabel}, finalistRepeats=${finalistRepeats} (median)`);
   console.log(`  allowedPaths:    ${allowedPaths.join(", ")}`);
+  console.log(`  graderScript:    ${graderScript} (build: ${buildCommands.map((c) => c.join(" ")).join(" && ")})`);
   console.log(`  nodes (${nodes.length}):`);
   for (const n of nodes) {
     console.log(`    - ${n.id}: ${n.hypothesis}`);
@@ -181,15 +189,18 @@ function makeWorktree(name, branch) {
 }
 
 function buildCore(dir) {
-  const r = spawnSync("npx", ["tsc", "-p", "packages/core"], { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { code: r.status ?? 1, stderr: (r.stderr ?? "") + (r.stdout ?? "") };
+  for (const argv of buildCommands) {
+    const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if ((r.status ?? 1) !== 0) return { code: r.status ?? 1, stderr: `${argv.join(" ")}: ${(r.stderr ?? "") + (r.stdout ?? "")}` };
+  }
+  return { code: 0, stderr: "" };
 }
 
 /** Grade a worktree sequentially. Returns parsed grader JSON or {error}. */
 function grade(dir, { heldout = false } = {}) {
   const build = buildCore(dir);
-  if (build.code !== 0) return { error: `tsc -p packages/core failed: ${build.stderr.slice(-2000)}`, gateFailures: 1, total: 0, categories: {} };
-  const gArgs = [join(dir, "scripts", "rsi", "grader.mjs"), "--json", "--strict", ...graderArgs];
+  if (build.code !== 0) return { error: `build failed: ${build.stderr.slice(-2000)}`, gateFailures: 1, total: 0, categories: {} };
+  const gArgs = [join(dir, graderScript), "--json", "--strict", ...graderArgs];
   if (heldout && heldoutDir) gArgs.push("--heldout", heldoutDir);
   const r = spawnSync(process.execPath, gArgs, { cwd: dir, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   try {
@@ -282,7 +293,7 @@ function commitLeftovers(dir, node) {
 }
 
 // ---------------------------------------------------------------- run
-journal("run_start", { runId, goal, baseRef, baseSha, budgets, promotionMargin, regressionBar, performanceRegressionBar, combineTop, finalistRepeats, allowedPaths, heldout: !!heldoutDir, nodes: nodes.map((n) => n.id) });
+journal("run_start", { runId, goal, baseRef, baseSha, graderScript, buildCommands, budgets, promotionMargin, regressionBar, performanceRegressionBar, combineTop, finalistRepeats, allowedPaths, heldout: !!heldoutDir, nodes: nodes.map((n) => n.id) });
 console.log(`RSI run ${runId}: ${goal}`);
 console.log(`base ${baseRef} @ ${baseSha.slice(0, 7)}; workRoot ${workRoot}`);
 

@@ -15,6 +15,7 @@
     "pack:packages": "npm run build && node scripts/pack-packages.mjs",
     "test:packages": "npm run build && node scripts/test-packages.mjs",
     "rsi:grade": "node scripts/rsi/grader.mjs",
+    "rsi:grade-infer": "node scripts/rsi/infer-grader.mjs",
     "rsi:run": "node scripts/rsi/orchestrator.mjs"
   },
   "devDependencies": {

@@ -87,7 +87,9 @@ describe("inferFromSamples: single table", () => {
     // Math.min(...nums) throws RangeError past ~10^5 elements; the loop must not.
     const rows = Array.from({ length: 200_000 }, (_, i) => ({ n: i }));
     const { schema } = inferFromSamples({ t: rows });
-    expect(schema.tables.t!.columns.n).toMatchObject({ type: "integer", min: 0, max: 199_999 });
+    // A contiguous sequence is inferred unique, with max widened past the
+    // sample extreme so unique regeneration is not a coupon-collector trap.
+    expect(schema.tables.t!.columns.n).toMatchObject({ type: "integer", min: 0, max: 399_999, unique: true });
   });
 });
 
@@ -157,6 +159,99 @@ describe("inferFromSamples: relationships and rules", () => {
   });
 });
 
+describe("inferFromSamples: conservative unique, within and per-parent caps", () => {
+  it("does not claim unique on all-distinct names, companies or phones, but keeps code-shaped uniques", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      id: i + 1,
+      name: `Person${i} Surname${i}`,
+      company_name: `Company ${i} Ltd`,
+      phone: `555-01${String(i).padStart(2, "0")}`,
+      badge: `EMP-${10000 + i}`,
+      first_name: `Name${"abcdefghij"[i % 10]}${"klmnopqrst"[Math.floor(i / 10)]}`,
+    }));
+    const c = inferFromSamples({ employees: rows }).schema.tables.employees!.columns;
+    expect(c.name!.unique).toBeUndefined();
+    expect(c.company_name!.unique).toBeUndefined();
+    expect(c.phone!.unique).toBeUndefined();
+    expect(c.first_name!.unique).toBeUndefined();
+    expect(c.badge).toMatchObject({ unique: true });
+  });
+
+  it("claims integer unique only with identifier naming or birthday evidence, and widens tight ranges", () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      amount: i * 7919 + 13, // huge span: all-distinct by chance
+      badge_no: 100000 + i * 7919, // identifier-named
+      measurement_id: i + 1, // contiguous sequence
+    }));
+    const { schema } = inferFromSamples({ readings: rows });
+    const c = schema.tables.readings!.columns;
+    expect(c.amount!.unique).toBeUndefined();
+    expect(c.badge_no).toMatchObject({ unique: true });
+    // Combine note: node A's PK detection promotes a contiguous all-distinct
+    // *_id that no other table claims to primaryKey (stronger than unique,
+    // min/max dropped as keys generate 1..rows), superseding the unique +
+    // widened-range expectation this test had on node D alone.
+    expect(c.measurement_id).toMatchObject({ primaryKey: true });
+    // The inferred schema actually regenerates distinct ids.
+    const again = generate(schema);
+    expect(new Set(again.readings!.map((r) => r.measurement_id)).size).toBe(40);
+  });
+
+  it("claims one-to-one FK unique only at high parent coverage", () => {
+    const users = Array.from({ length: 100 }, (_, i) => ({ id: i + 1 }));
+    const sparse = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, user_id: i + 1 }));
+    expect(inferFromSamples({ users, profiles: sparse }).schema.tables.profiles!.columns.user_id!.unique).toBeUndefined();
+    const dense = Array.from({ length: 90 }, (_, i) => ({ id: i + 1, user_id: i + 1 }));
+    expect(inferFromSamples({ users, profiles: dense }).schema.tables.profiles!.columns.user_id).toMatchObject({ ref: "users.id", unique: true });
+  });
+
+  it("infers maxPerParent from a tight fan-out, but not from a zipf fan-out", () => {
+    const parents = Array.from({ length: 40 }, (_, i) => ({ id: i + 1 }));
+    // Every parent has 2 or 3 children: pile-up far below iid spread.
+    const tight = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, parent_id: (i % 40) + 1 }));
+    const col = inferFromSamples({ parents, children: tight }).schema.tables.children!.columns.parent_id!;
+    expect(col).toMatchObject({ ref: "parents.id" });
+    expect(Number(col.maxPerParent)).toBeGreaterThanOrEqual(4);
+    expect(col.minPerParent).toBeUndefined(); // tight fan-out alone does not prove a minimum
+    // Zipf: a few parents dominate, no cap evidence.
+    const skewed = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, parent_id: i < 70 ? (i % 3) + 1 : (i % 40) + 1 }));
+    const zipfCol = inferFromSamples({ parents, children: skewed }).schema.tables.children!.columns.parent_id!;
+    expect(zipfCol.maxPerParent).toBeUndefined();
+  });
+
+  it("infers minPerParent only when every parent clears k with pile-up and spread above", () => {
+    const parents = Array.from({ length: 40 }, (_, i) => ({ id: i + 1 }));
+    const children: { id: number; parent_id: number }[] = [];
+    for (let p = 1; p <= 40; p++) for (let k = 0; k < 2; k++) children.push({ id: children.length + 1, parent_id: p });
+    for (let p = 1; p <= 10; p++) for (let k = 0; k < 4; k++) children.push({ id: children.length + 1, parent_id: p });
+    const col = inferFromSamples({ parents, children }).schema.tables.children!.columns.parent_id!;
+    expect(col).toMatchObject({ ref: "parents.id", minPerParent: 2 });
+    expect(() => generate(inferFromSamples({ parents, children }).schema)).not.toThrow();
+  });
+
+  it("infers within from lags that fill [0, bound] uniformly, and regenerates inside it", () => {
+    const rows = Array.from({ length: 120 }, (_, i) => {
+      const start = i * 3;
+      return { id: i + 1, started_on: days(start), ended_on: days(start + ((i * 37) % 31)) };
+    });
+    const { schema } = inferFromSamples({ jobs: rows });
+    const c = schema.tables.jobs!.columns;
+    expect(c.ended_on).toMatchObject({ after: "started_on", within: 30 });
+    expect(() => generate(schema)).not.toThrow();
+  });
+
+  it("does not infer within when lags are skewed far below their max", () => {
+    const rows = Array.from({ length: 120 }, (_, i) => {
+      const start = i * 3;
+      const lag = i < 108 ? i % 15 : 300 + (i % 60);
+      return { id: i + 1, started_on: days(start), ended_on: days(start + lag) };
+    });
+    const c = inferFromSamples({ jobs: rows }).schema.tables.jobs!.columns;
+    expect(c.ended_on).toMatchObject({ after: "started_on" });
+    expect(c.ended_on!.within).toBeUndefined();
+  });
+});
+
 describe("inferFromSampleFiles", () => {
   it("links several files into one schema", () => {
     const { schema } = inferFromSampleFiles([
@@ -165,5 +260,102 @@ describe("inferFromSampleFiles", () => {
     ]);
     expect(schema.tables.orders!.columns.customer_id).toMatchObject({ ref: "customers.id" });
     expect(schema.tables.orders!.columns.total).toMatchObject({ type: "float" });
+  });
+});
+
+describe("inferFromSamples: numeric/boolean enums and enumWeights", () => {
+  // Rows for one column from [value, count] pairs, interleaved so order carries no signal.
+  const rowsOf = (name: string, pairs: [unknown, number][]) => {
+    const bag = pairs.flatMap(([v, c]) => Array.from({ length: c }, () => v));
+    return bag.map((v, i) => ({ [name]: bag[(i * 37) % bag.length] }));
+  };
+  const colOf = (name: string, pairs: [unknown, number][], opts?: object) =>
+    inferFromSamples({ t: rowsOf(name, pairs) }, opts).schema.tables.t!.columns[name]!;
+
+  it("infers sparse numeric code sets as enums, most frequent first", () => {
+    expect(colOf("gender_concept_id", [[8507, 30], [8532, 30]]).enum).toEqual([8507, 8532]);
+    expect(colOf("race_concept_id", [[8527, 40], [8516, 10], [8515, 10], [8657, 10], [0, 10]]).enum)
+      .toEqual([8527, 0, 8515, 8516, 8657]);
+    expect(colOf("planned_months", [[6, 15], [12, 15], [24, 15], [36, 15]]).enum).toEqual([6, 12, 24, 36]);
+    expect(colOf("timepoint_months", [[0, 10], [3, 10], [6, 10], [9, 10], [12, 10], [18, 10], [24, 10]]).enum)
+      .toEqual([0, 3, 6, 9, 12, 18, 24]);
+    expect(colOf("dose", [[10, 30], [20, 30]]).enum).toEqual([10, 20]);
+    expect(colOf("dose_mg", [[0.5, 20], [1, 20], [1.5, 20]])).toMatchObject({ type: "float", enum: [0.5, 1, 1.5] });
+  });
+
+  it("infers contiguous large-magnitude codes, but not a year range", () => {
+    expect(colOf("visit_concept_id", [[9201, 20], [9202, 20], [9203, 20]]).enum).toEqual([9201, 9202, 9203]);
+    expect(colOf("ethnicity_concept_id", [[38003563, 30], [38003564, 30]]).enum).toEqual([38003563, 38003564]);
+    expect(colOf("year", [[2023, 30], [2024, 30]]).enum).toBeUndefined();
+  });
+
+  it("does not turn uniform small-range integers into enums", () => {
+    for (const [name, pairs] of [
+      ["rating", [[1, 60], [2, 60], [3, 60], [4, 60], [5, 60]]],
+      ["severity", [[1, 40], [2, 40], [3, 40], [4, 40], [5, 40]]],
+      ["delta", [[-3, 30], [-2, 30], [-1, 30], [0, 30], [1, 30], [2, 30], [3, 30]]],
+      ["quantity", [[0, 75], [1, 75], [2, 75], [3, 75]]],
+      ["units", Array.from({ length: 10 }, (_, i) => [i + 1, 30] as [unknown, number])],
+      ["ratio", [[0.11, 40], [0.12, 40], [0.13, 40]]],
+    ] as [string, [unknown, number][]][]) {
+      const c = colOf(name, pairs);
+      expect(c.enum, name).toBeUndefined();
+      expect(c.min, name).toBeDefined();
+      expect(c.max, name).toBeDefined();
+    }
+  });
+
+  it("infers a contiguous set as a weighted enum when frequencies are skewed", () => {
+    const c = colOf("dose_level", [[1, 70], [2, 15], [3, 15]]);
+    expect(c.enum).toEqual([1, 2, 3]);
+    expect(c.enumWeights).toEqual([0.6893, 0.1553, 0.1553]);
+  });
+
+  it("recovers constant columns as one-value enums", () => {
+    expect(colOf("measurement_concept_id", [[3004410, 60]]).enum).toEqual([3004410]);
+    expect(colOf("unit_source_value", [["%", 60]]).enum).toEqual(["%"]);
+    expect(colOf("flag", [[true, 60]]).enum).toEqual([true]);
+    // ...but a constant small id is one parent referenced by every child.
+    expect(colOf("customer_id", [[1, 60]]).enum).toBeUndefined();
+  });
+
+  it("only enums a boolean when the split is not a fair coin", () => {
+    expect(colOf("flag", [[true, 50], [false, 50]])).toEqual({ type: "boolean" });
+    expect(colOf("flag", [[true, 60], [false, 40]]).enum).toBeUndefined();
+    const skewed = colOf("flag", [[true, 90], [false, 10]]);
+    expect(skewed.enum).toEqual([true, false]);
+    expect(skewed.enumWeights).toEqual([0.8922, 0.1078]);
+  });
+
+  it("emits enumWeights only when clearly non-uniform, aligned with enum order", () => {
+    const weighted = colOf("status", [["paid", 60], ["new", 20], ["shipped", 20]]);
+    expect(weighted.enum).toEqual(["paid", "new", "shipped"]);
+    expect(weighted.enumWeights).toEqual([0.5922, 0.2039, 0.2039]);
+    const uniform = colOf("status", [["paid", 34], ["new", 33], ["shipped", 33]]);
+    expect(uniform.enum).toBeDefined();
+    expect(uniform.enumWeights).toBeUndefined();
+    const numeric = colOf("concept_id", [[8507, 90], [8532, 10]]);
+    expect(numeric.enum).toEqual([8507, 8532]);
+    expect(numeric.enumWeights).toEqual([0.8922, 0.1078]);
+  });
+
+  it("does not enum a skewed id-like column, and drops the enum when a ref is found", () => {
+    // Zipf fan-out over small ids, no parent table in the sample.
+    expect(colOf("customer_id", [[1, 90], [2, 45], [3, 25], [4, 15], [5, 10], [6, 5], [7, 5], [8, 5]]).enum).toBeUndefined();
+    // Sparse ids that look like codes until the parent table explains them.
+    const schema = inferFromSamples({
+      plans: [{ id: 10 }, { id: 20 }, { id: 30 }],
+      subs: rowsOf("plan_id", [[10, 20], [20, 20], [30, 20]]),
+    }).schema;
+    expect(schema.tables.subs!.columns.plan_id).toMatchObject({ ref: "plans.id" });
+    expect(schema.tables.subs!.columns.plan_id!.enum).toBeUndefined();
+  });
+
+  it("respects enums: false for numeric columns, and regenerates from a numeric enum", () => {
+    expect(colOf("gender_concept_id", [[8507, 30], [8532, 30]], { enums: false }).enum).toBeUndefined();
+    const { schema } = inferFromSamples({ t: rowsOf("planned_months", [[6, 40], [12, 10], [24, 10]]) });
+    expect(() => parseSchema(schema)).not.toThrow();
+    const again = generate(schema);
+    expect(new Set(again.t!.map((r) => r.planned_months))).toEqual(new Set([6, 12, 24]));
   });
 });

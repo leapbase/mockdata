@@ -103,3 +103,25 @@ Known limits: no sandbox isolation yet (held-out is withheld by env
 omission, not by filesystem permissions), no resume, USD budget not
 enforced, Designer/Reviewer/Memorize roles are still human/coordinator
 steps around the run.
+
+## Infer loop (second target)
+
+`scripts/rsi/infer-grader.mjs` grades infer accuracy by round-trip:
+original schema -> seeded sample -> `inferFromSamples` -> score inferred vs
+original, plus direct-input cases (JSON Schema/OpenAPI, CSV, DB catalog).
+Design, categories, baseline, and fairness limits:
+`docs/rsi/infer-loop-design.md`.
+
+```bash
+npx tsc -p packages/core && npx tsc -p packages/inputs
+npm run rsi:grade-infer
+node scripts/rsi/infer-grader.mjs --json --strict --heldout <external-dir>
+```
+
+The orchestrator drives either grader via config: `graderScript`
+(repo-relative, default `scripts/rsi/grader.mjs`) and `buildCommands`
+(array of argv arrays, default `[["npx","tsc","-p","packages/core"]]`).
+For the infer loop set `graderScript: scripts/rsi/infer-grader.mjs`,
+build core+inputs, and restrict `allowedPaths` to
+`packages/inputs/src/**` + `packages/inputs/test/**`. See
+`task.infer.example.yaml`.

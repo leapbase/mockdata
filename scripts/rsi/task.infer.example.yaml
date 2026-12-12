@@ -1,0 +1,48 @@
+# Example RSI task config for the infer-accuracy loop (second target).
+# Copy outside the repo, edit, run:
+#   node scripts/rsi/orchestrator.mjs --config ~/rsi-infer-task.yaml --dry-run
+#   node scripts/rsi/orchestrator.mjs --config ~/rsi-infer-task.yaml
+# Design/baseline: docs/rsi/infer-loop-design.md. The orchestrator never
+# pushes or merges; promotion = a branch a human reviews into a PR.
+
+goal: "Improve @mockdata/inputs infer accuracy (round-trip fidelity)"
+baseRef: develop
+# workRoot: ~/mockdata-rsi-runs/infer-example   # must be outside repo
+# heldoutDir: ~/private/mockdata-infer-heldout  # external only, NEVER committed
+promotionMargin: 2.0
+regressionBar: 1.0
+combineTop: null                 # all eligible nodes
+finalistRepeats: 3               # median totals (infer grader is deterministic)
+graderScript: scripts/rsi/infer-grader.mjs
+buildCommands:
+  - ["npx", "tsc", "-p", "packages/core"]
+  - ["npx", "tsc", "-p", "packages/inputs"]
+allowedPaths:
+  - "packages/inputs/src/**"
+  - "packages/inputs/test/**"
+budgets:
+  maxNodes: 12
+  workerTimeoutMinutes: 45
+  wallClockMinutes: 240
+  usdCap: 25                     # recorded only, not enforced
+
+workerCommand: >-
+  claude -p "You are an RSI loop worker in a git worktree of leapbase/mockdata.
+  Hypothesis ($RSI_NODE_ID): $RSI_HYPOTHESIS
+  Implement only this hypothesis in packages/inputs/src/** and packages/inputs/test/**.
+  No schema-format or public-API breaking changes, no new dependencies.
+  Do not edit scripts/rsi/**, docs/**, examples/**, or packages/core/**. Do not push.
+  Run: npx tsc -p packages/core && npx tsc -p packages/inputs &&
+  npx vitest run packages/inputs/test && node scripts/rsi/infer-grader.mjs --strict
+  Commit your work with a clear message. Report grader total and risks."
+  --permission-mode acceptEdits
+
+nodes:
+  - id: a-fk-detection
+    hypothesis: "FK detection beyond <thing>_id naming: value-containment + name variants, self-refs"
+  - id: b-enum-weights
+    hypothesis: "Numeric/boolean enum detection and enumWeights from observed frequencies"
+  - id: c-pattern-infer
+    hypothesis: "Infer simple string patterns (literal prefix/suffix + digit/letter classes) from samples"
+  - id: d-unique-within-caps
+    hypothesis: "Conservative unique inference; infer within lag bounds and maxPerParent caps"
