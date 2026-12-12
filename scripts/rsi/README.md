@@ -53,9 +53,11 @@ implementation can still win.
 
 Runs one bounded loop run from a config file: grade baseline, run worker
 commands in isolated git worktrees, grade nodes **sequentially** (parallel
-grading corrupts the performance category), select, optionally combine top
-nodes by cherry-pick, grade held-out for baseline + top candidate, and
-write `journal.jsonl` + `RUN-REPORT.md` in the work root (outside the repo).
+grading corrupts the performance category), select, combine eligible nodes
+by cherry-pick, re-grade finalists and the baseline repeatedly and rank by
+**median** total (run 2: a single perf-noisy grade picked the wrong
+winner), grade held-out for the baseline and **every** finalist, and write
+`journal.jsonl` + `RUN-REPORT.md` in the work root (outside the repo).
 
 ```bash
 cp scripts/rsi/task.example.yaml ~/rsi-task.yaml   # edit: goal, nodes, worker command
@@ -69,7 +71,11 @@ Config (YAML or JSON; see `task.example.yaml` for the annotated schema):
 wallClockMinutes, usdCap}` (usdCap is recorded only — generic worker spend
 cannot be enforced), `promotionMargin` (default 2.0), `regressionBar`
 (default 1.0; `performanceRegressionBar` default 5.0 because perf is
-load-sensitive — identical code swung >3 points in e2e testing), `combineTop`, `allowedPaths`, `heldoutDir` (external only),
+load-sensitive — identical code swung >3 points in e2e testing), `combineTop` (absent/`null` = all eligible nodes, `0`/`1` = off, `N>=2` =
+cap), `finalistRepeats` (default 3; finalists + baseline graded that many
+times in total, round-robin, ranked/verdicted by median public and held-out
+totals; any repeat gate failure excludes), `allowedPaths`, `heldoutDir`
+(external only),
 `workRoot` (default `~/mockdata-rsi-runs/<runId>`), `graderArgs`.
 
 Worker commands are arbitrary shell commands (Claude Code headless, another
@@ -86,8 +92,9 @@ held-out dir inside the repo, refuses a dirty base checkout
 (`--allow-dirty` exists for orchestrator development), flags allowed-path
 violations and excludes those nodes from selection, and reports combine
 cherry-pick conflicts instead of forcing them. Promotion verdict requires
-≥ margin on public grading and held-out grading (when configured), zero
-gate failures, and no category regression beyond the bar. A promoted
+≥ margin on median public grading and median held-out grading (when
+configured), zero gate failures across repeats, and no median category
+regression beyond the bar. A promoted
 candidate is a local branch `rsi/<runId>-<node>` (or `-combine`) for human
 PR review.
 

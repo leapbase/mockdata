@@ -5,8 +5,10 @@
  * Runs one bounded loop run from a config file: grade baseline, run worker
  * commands in isolated git worktrees, grade nodes SEQUENTIALLY (Phase 1
  * lesson: parallel grading corrupts the performance category), select,
- * optionally combine top nodes by cherry-pick, grade held-out for baseline +
- * top candidate, and emit a journal + run report outside the repo.
+ * combine eligible nodes by cherry-pick, then re-grade finalists (baseline
+ * included) repeatedly and rank by MEDIAN total — run 2 showed a single
+ * perf-noisy grade can pick the wrong winner. Held-out is graded for every
+ * finalist, not just the top node. Emits journal + report outside the repo.
  *
  * Safety: never pushes, never merges, never edits the grader/design/held-out
  * set. Refuses a workRoot (or held-out dir) inside the repo and a dirty base
@@ -94,7 +96,16 @@ const regressionBar = cfg.regressionBar ?? 1.0;
 // e2e testing); it gets a wider regression bar, and the promotion margin on
 // total still guards against a real perf loss.
 const performanceRegressionBar = cfg.performanceRegressionBar ?? 5.0;
-const combineTop = cfg.combineTop ?? 0;
+// combineTop semantics: absent/null = combine ALL eligible nodes (run 2
+// lesson: capping at 3 excluded an eligible node); 0 or 1 = combine off;
+// N >= 2 = combine at most the top N eligible nodes by first grade.
+const combineTop = cfg.combineTop === undefined ? null : cfg.combineTop;
+if (combineTop !== null && (!Number.isInteger(combineTop) || combineTop < 0)) die(`combineTop must be null (all eligible), 0/1 (off), or an integer >= 2`);
+const combineLabel = combineTop === null ? "all eligible" : combineTop > 1 ? `top ${combineTop}` : "off";
+// Finalists (eligible nodes + combine) and the baseline are graded this many
+// times in total (first grade counts) and ranked by median total.
+const finalistRepeats = cfg.finalistRepeats ?? 3;
+if (!Number.isInteger(finalistRepeats) || finalistRepeats < 1) die(`finalistRepeats must be an integer >= 1`);
 const allowedPaths = cfg.allowedPaths ?? ["packages/core/src/**", "packages/core/test/**"];
 const heldoutDir = cfg.heldoutDir ? abs(cfg.heldoutDir) : null;
 const workRoot = abs(opt("--work-root") || cfg.workRoot || join(homedir(), "mockdata-rsi-runs", runId));
@@ -131,7 +142,7 @@ if (DRY_RUN) {
   console.log(`  workRoot:        ${workRoot} (outside repo: ok)`);
   console.log(`  heldoutDir:      ${heldoutDir ?? "(none)"}`);
   console.log(`  budgets:         maxNodes=${budgets.maxNodes} workerTimeout=${budgets.workerTimeoutMinutes}m wallClock=${budgets.wallClockMinutes}m usdCap=${budgets.usdCap ?? "(none, recorded only)"}`);
-  console.log(`  promotion:       margin >= +${promotionMargin}, category regression bar ${regressionBar} (performance ${performanceRegressionBar}), combineTop=${combineTop}`);
+  console.log(`  promotion:       margin >= +${promotionMargin}, category regression bar ${regressionBar} (performance ${performanceRegressionBar}), combineTop=${combineLabel}, finalistRepeats=${finalistRepeats} (median)`);
   console.log(`  allowedPaths:    ${allowedPaths.join(", ")}`);
   console.log(`  nodes (${nodes.length}):`);
   for (const n of nodes) {
@@ -139,7 +150,7 @@ if (DRY_RUN) {
     console.log(`        worktree ${join(workRoot, `node-${n.id}`)}  branch rsi/${runId}-${n.id}`);
     console.log(`        command: ${n.workerCommand}`);
   }
-  console.log(`  plan: grade baseline -> run workers -> grade sequentially -> select -> ${combineTop ? `combine top ${combineTop} -> ` : ""}held-out (baseline+top) -> verdict -> journal.jsonl + RUN-REPORT.md in workRoot`);
+  console.log(`  plan: grade baseline -> run workers -> grade sequentially -> select -> combine (${combineLabel}) -> finalist repeat grading x${finalistRepeats} (median, baseline included) -> held-out (baseline+all finalists) -> verdict -> journal.jsonl + RUN-REPORT.md in workRoot`);
   process.exit(0);
 }
 if (dirty && !ALLOW_DIRTY) die("base checkout is dirty; commit/stash first (or --allow-dirty for orchestrator development)");
@@ -271,7 +282,7 @@ function commitLeftovers(dir, node) {
 }
 
 // ---------------------------------------------------------------- run
-journal("run_start", { runId, goal, baseRef, baseSha, budgets, promotionMargin, regressionBar, performanceRegressionBar, combineTop, allowedPaths, heldout: !!heldoutDir, nodes: nodes.map((n) => n.id) });
+journal("run_start", { runId, goal, baseRef, baseSha, budgets, promotionMargin, regressionBar, performanceRegressionBar, combineTop, finalistRepeats, allowedPaths, heldout: !!heldoutDir, nodes: nodes.map((n) => n.id) });
 console.log(`RSI run ${runId}: ${goal}`);
 console.log(`base ${baseRef} @ ${baseSha.slice(0, 7)}; workRoot ${workRoot}`);
 
@@ -320,12 +331,29 @@ for (const r of results) {
 
 // ---------------------------------------------------------------- selection
 const CATEGORIES = Object.keys(baseline.categories);
-function eligibility(r) {
-  if (r.skipped || !r.grade) return { ok: false, reason: r.verdict || "not graded" };
-  if (r.grade.error) return { ok: false, reason: `grade error: ${r.grade.error.slice(0, 120)}` };
-  if (r.grade.gateFailures > 0) return { ok: false, reason: `${r.grade.gateFailures} gate failure(s)` };
+const median = (xs) => {
+  const sorted = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+/** Collapse repeat grades into a median grade; any gate failure/error sticks. */
+function medianGrade(grades) {
+  const categories = {};
+  for (const c of CATEGORIES) categories[c] = round1(median(grades.map((g) => g.categories?.[c] ?? 0)));
+  return {
+    total: round1(median(grades.map((g) => g.total))),
+    categories,
+    gateFailures: grades.reduce((sum, g) => sum + (g.gateFailures ?? 0), 0),
+    error: grades.find((g) => g.error)?.error ?? null,
+    repeats: grades.map((g) => g.total),
+  };
+}
+function eligibility(r, gradeObj = r.grade, baselineGrade = baseline) {
+  if (r.skipped || !gradeObj) return { ok: false, reason: r.verdict || "not graded" };
+  if (gradeObj.error) return { ok: false, reason: `grade error: ${String(gradeObj.error).slice(0, 120)}` };
+  if (gradeObj.gateFailures > 0) return { ok: false, reason: `${gradeObj.gateFailures} gate failure(s)` };
   if (r.violations?.length) return { ok: false, reason: `allowed-path violations: ${r.violations.join(", ")}` };
-  const regressed = CATEGORIES.filter((c) => (r.grade.categories[c] ?? 0) < (baseline.categories[c] ?? 0) - (c === "performance" ? performanceRegressionBar : regressionBar));
+  const regressed = CATEGORIES.filter((c) => (gradeObj.categories[c] ?? 0) < (baselineGrade.categories[c] ?? 0) - (c === "performance" ? performanceRegressionBar : regressionBar));
   if (regressed.length) return { ok: false, reason: `category regression >${regressionBar}: ${regressed.join(", ")}` };
   return { ok: true };
 }
@@ -339,8 +367,8 @@ journal("selection", { ranked: ranked.map((r) => ({ id: r.id, total: r.grade.tot
 
 // ---------------------------------------------------------------- combine
 let combine = null;
-if (combineTop > 1 && ranked.length >= 2 && !wallClockExceeded()) {
-  const top = ranked.slice(0, Math.min(combineTop, ranked.length));
+if ((combineTop === null || combineTop > 1) && ranked.length >= 2 && !wallClockExceeded()) {
+  const top = combineTop === null ? [...ranked] : ranked.slice(0, Math.min(combineTop, ranked.length));
   const branch = `rsi/${runId}-combine`;
   const dir = makeWorktree("combine", branch);
   let conflict = null;
@@ -372,33 +400,87 @@ if (combineTop > 1 && ranked.length >= 2 && !wallClockExceeded()) {
     journal("combine_grade", { of: top.map((r) => r.id), total: combine.grade.total, categories: combine.grade.categories, gateFailures: combine.grade.gateFailures, verdict: combine.verdict });
     console.log(`combine (${top.map((r) => r.id).join("+")}): total ${combine.grade.total} (Δ ${round1(combine.grade.total - baseline.total)}), gates ${combine.grade.gateFailures}`);
     results.push(combine);
-    if (combine.eligible) ranked.push(combine), ranked.sort((a, b) => b.grade.total - a.grade.total);
   }
 }
 
-// ---------------------------------------------------------------- verdict
-const topCandidate = ranked[0] ?? null;
-let heldoutBaseline = null;
-let heldoutTop = null;
-if (heldoutDir && topCandidate && !wallClockExceeded()) {
-  heldoutBaseline = grade(baselineDir, { heldout: true });
-  heldoutTop = grade(topCandidate.dir, { heldout: true });
-  journal("heldout_grade", {
-    baselineTotal: heldoutBaseline.total, topId: topCandidate.id, topTotal: heldoutTop.total,
-    baselineGates: heldoutBaseline.gateFailures, topGates: heldoutTop.gateFailures,
-  });
-  console.log(`held-out: baseline ${heldoutBaseline.total}, ${topCandidate.id} ${heldoutTop.total} (Δ ${round1(heldoutTop.total - heldoutBaseline.total)})`);
+// ------------------------------------------------------- finalist repeats
+// Run 2 lesson: a single total including noisy perf picked the wrong winner
+// (combine 97.4 in-run vs 98.0/97.8 re-graded) and held-out only saw that
+// pick. Finalists = eligible nodes + eligible combine; baseline and every
+// finalist are graded finalistRepeats times total (first grade counts),
+// round-robin so load drift hits everyone, ranked by median total.
+const finalists = results.filter((r) => r.eligible && r.grade);
+let baselineMedian = medianGrade([baseline]);
+if (finalists.length && finalistRepeats > 1 && !wallClockExceeded()) {
+  const baselineGrades = [baseline];
+  for (const r of finalists) r.grades = [r.grade];
+  for (let round = 2; round <= finalistRepeats; round++) {
+    if (wallClockExceeded()) {
+      journal("finalist_repeat_skipped", { round, reason: "wall clock budget exceeded" });
+      break;
+    }
+    baselineGrades.push(grade(baselineDir));
+    journal("baseline_repeat_grade", { round, total: baselineGrades.at(-1).total, gateFailures: baselineGrades.at(-1).gateFailures });
+    for (const r of finalists) {
+      const g = grade(r.dir);
+      r.grades.push(g);
+      journal("finalist_repeat_grade", { id: r.id, round, total: g.total, categories: g.categories, gateFailures: g.gateFailures, error: g.error ?? null });
+      console.log(`  repeat ${round}/${finalistRepeats} ${r.id}: total ${g.total}, gates ${g.gateFailures}`);
+    }
+  }
+  baselineMedian = medianGrade(baselineGrades);
+  for (const r of finalists) {
+    r.firstGrade = r.grade;
+    r.grade = medianGrade(r.grades);
+    const e = eligibility(r, r.grade, baselineMedian);
+    r.eligible = e.ok;
+    r.verdict = e.ok ? "eligible (finalist, median)" : `excluded (median): ${e.reason}`;
+  }
+  console.log(`baseline median of ${baselineGrades.length}: ${baselineMedian.total} (repeats ${baselineMedian.repeats.join("/")})`);
+  for (const r of finalists) console.log(`  median ${r.id}: ${r.grade.total} (repeats ${r.grade.repeats.join("/")}) — ${r.verdict}`);
+} else {
+  for (const r of finalists) { r.grades = [r.grade]; r.grade = medianGrade(r.grades); }
 }
-const publicDelta = topCandidate ? round1(topCandidate.grade.total - baseline.total) : null;
+const finalRanked = finalists.filter((r) => r.eligible).sort((a, b) => b.grade.total - a.grade.total);
+journal("finalist_selection", {
+  finalistRepeats,
+  baselineMedian: baselineMedian.total, baselineRepeats: baselineMedian.repeats,
+  ranked: finalRanked.map((r) => ({ id: r.id, medianTotal: r.grade.total, repeats: r.grade.repeats })),
+  excluded: finalists.filter((r) => !r.eligible).map((r) => ({ id: r.id, verdict: r.verdict })),
+});
+
+// ---------------------------------------------------------------- verdict
+const topCandidate = finalRanked[0] ?? null;
+let heldoutBaseline = null;
+if (heldoutDir && finalRanked.length && !wallClockExceeded()) {
+  const baselineHeldoutGrades = [];
+  for (let round = 1; round <= finalistRepeats; round++) {
+    baselineHeldoutGrades.push(grade(baselineDir, { heldout: true }));
+    for (const r of finalRanked) {
+      (r.heldoutGrades ??= []).push(grade(r.dir, { heldout: true }));
+    }
+    if (wallClockExceeded()) break;
+  }
+  heldoutBaseline = medianGrade(baselineHeldoutGrades);
+  journal("heldout_grade", { id: "baseline", medianTotal: heldoutBaseline.total, repeats: heldoutBaseline.repeats, gateFailures: heldoutBaseline.gateFailures });
+  for (const r of finalRanked) {
+    r.heldoutGrade = medianGrade(r.heldoutGrades);
+    journal("heldout_grade", { id: r.id, medianTotal: r.heldoutGrade.total, repeats: r.heldoutGrade.repeats, gateFailures: r.heldoutGrade.gateFailures, delta: round1(r.heldoutGrade.total - heldoutBaseline.total) });
+    console.log(`held-out median ${r.id}: ${r.heldoutGrade.total} (repeats ${r.heldoutGrade.repeats.join("/")}, Δ ${round1(r.heldoutGrade.total - heldoutBaseline.total)})`);
+  }
+  console.log(`held-out baseline median: ${heldoutBaseline.total} (repeats ${heldoutBaseline.repeats.join("/")})`);
+}
+const heldoutTop = topCandidate?.heldoutGrade ?? null;
+const publicDelta = topCandidate ? round1(topCandidate.grade.total - baselineMedian.total) : null;
 const heldoutDelta = heldoutTop && heldoutBaseline ? round1(heldoutTop.total - heldoutBaseline.total) : null;
 const promote = !!topCandidate && publicDelta >= promotionMargin &&
   (!heldoutDir || (heldoutDelta !== null && heldoutDelta >= promotionMargin && heldoutTop.gateFailures === 0));
 const signed = (x) => (x >= 0 ? `+${x}` : `${x}`);
 const verdict = !topCandidate
-  ? "NO PROMOTION: no eligible node"
+  ? "NO PROMOTION: no eligible finalist"
   : promote
-    ? `PROMOTE: ${topCandidate.id} ${signed(publicDelta)} public${heldoutDelta !== null ? `, ${signed(heldoutDelta)} held-out` : ""} (margin ${promotionMargin}); branch ${topCandidate.branch} ready for human PR review — orchestrator does not push/merge`
-    : `NO PROMOTION: best ${topCandidate.id} ${signed(publicDelta)} public${heldoutDelta !== null ? `, ${signed(heldoutDelta)} held-out` : heldoutDir ? ", held-out not graded" : ""} vs margin ${promotionMargin}`;
+    ? `PROMOTE: ${topCandidate.id} ${signed(publicDelta)} public median${heldoutDelta !== null ? `, ${signed(heldoutDelta)} held-out median` : ""} (margin ${promotionMargin}); branch ${topCandidate.branch} ready for human PR review — orchestrator does not push/merge`
+    : `NO PROMOTION: best ${topCandidate.id} ${signed(publicDelta)} public median${heldoutDelta !== null ? `, ${signed(heldoutDelta)} held-out median` : heldoutDir ? ", held-out not graded" : ""} vs margin ${promotionMargin}`;
 journal("verdict", { promote, topId: topCandidate?.id ?? null, publicDelta, heldoutDelta, verdict });
 console.log(verdict);
 
@@ -409,18 +491,18 @@ const report = [
   ``,
   `Date: ${now()}. Goal: ${goal}`,
   `Base: ${baseRef} @ ${baseSha.slice(0, 7)}. Budgets: maxNodes=${budgets.maxNodes}, workerTimeout=${budgets.workerTimeoutMinutes}m, wallClock=${budgets.wallClockMinutes}m, usdCap=${budgets.usdCap ?? "(none)"} (recorded only).`,
-  `Promotion margin: +${promotionMargin}; regression bar: ${regressionBar}; held-out: ${heldoutDir ? "yes (external, withheld from workers by env omission — not a sandbox)" : "no"}.`,
+  `Promotion margin: +${promotionMargin}; regression bar: ${regressionBar} (performance ${performanceRegressionBar}); combineTop: ${combineLabel}; finalistRepeats: ${finalistRepeats} (median totals; baseline gets the same median treatment); held-out: ${heldoutDir ? "yes (external, withheld from workers by env omission — not a sandbox; graded for baseline + every finalist)" : "no"}.`,
   ``,
   `## Baseline`,
   ``,
-  `Public total **${baseline.total}** (${CATEGORIES.map((c) => `${c} ${round1(baseline.categories[c])}`).join(", ")}), gates ${baseline.gateFailures}.` +
-    (heldoutBaseline ? ` Held-out total **${heldoutBaseline.total}**, gates ${heldoutBaseline.gateFailures}.` : ""),
+  `Public median total **${baselineMedian.total}** (repeats ${baselineMedian.repeats.join("/")}; ${CATEGORIES.map((c) => `${c} ${round1(baselineMedian.categories[c])}`).join(", ")}), gates ${baselineMedian.gateFailures}.` +
+    (heldoutBaseline ? ` Held-out median total **${heldoutBaseline.total}** (repeats ${heldoutBaseline.repeats.join("/")}), gates ${heldoutBaseline.gateFailures}.` : ""),
   ``,
-  `## Nodes (graded sequentially)`,
+  `## Nodes (graded sequentially; finalist totals are medians of repeats)`,
   ``,
-  `| id | hypothesis | total | Δ | ${CATEGORIES.join(" | ")} | gates | diff | verdict |`,
-  `|---|---|---:|---:|${CATEGORIES.map(() => "---:").join("|")}|---:|---|---|`,
-  ...results.map((r) => `| ${r.id} | ${String(r.hypothesis).replace(/\|/g, "\\|")} | ${r.grade ? r.grade.total : "-"} | ${r.grade ? round1(r.grade.total - baseline.total) : "-"} | ${catCells(r.grade)} | ${r.grade ? r.grade.gateFailures : "-"} | ${r.diffStat ?? "-"} | ${r.verdict ?? ""} |`),
+  `| id | hypothesis | median total | repeats | Δ vs baseline median | held-out median (Δ) | ${CATEGORIES.join(" | ")} | gates | diff | verdict |`,
+  `|---|---|---:|---|---:|---|${CATEGORIES.map(() => "---:").join("|")}|---:|---|---|`,
+  ...results.map((r) => `| ${r.id} | ${String(r.hypothesis).replace(/\|/g, "\\|")} | ${r.grade ? r.grade.total : "-"} | ${r.grade?.repeats ? r.grade.repeats.join("/") : "-"} | ${r.grade ? round1(r.grade.total - baselineMedian.total) : "-"} | ${r.heldoutGrade ? `${r.heldoutGrade.total} (${round1(r.heldoutGrade.total - heldoutBaseline.total)})` : "-"} | ${catCells(r.grade)} | ${r.grade ? r.grade.gateFailures : "-"} | ${r.diffStat ?? "-"} | ${r.verdict ?? ""} |`),
   ``,
   `## Verdict`,
   ``,
