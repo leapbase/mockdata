@@ -35,7 +35,7 @@ describe("ParentUsage picks exactly the parent a linear probe would, without the
     }
   });
 
-  it("does no bookkeeping when there is no cap", () => {
+  it("returns the start parent when there is no cap", () => {
     const u = new ParentUsage();
     expect(u.pick(3, 10, Infinity)).toBe(3);
     expect(u.pick(3, 10, Infinity)).toBe(3);

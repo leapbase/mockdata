@@ -12,6 +12,28 @@ describe("pattern dialect", () => {
     }
   });
 
+  it("generates exactly what faker's fromRegExp + lorem.words generated for a seed", () => {
+    // Pinned from the pre-optimization implementation: the precompiled pattern generator and the direct
+    // lorem picks must keep faker's RNG draw order (unquantified ".", quantified atoms, then classes),
+    // so a given seed keeps producing the same dataset.
+    const schema = {
+      tables: {
+        t: {
+          rows: 3,
+          columns: {
+            code: { type: "string", pattern: "[A-Z]{2}a{2,3}.[0-9]" },
+            note: { type: "string" },
+          },
+        },
+      },
+    };
+    expect(generate(schema, { seed: 42 }).t).toEqual([
+      { code: "TPaaan1", note: "armarium adsum usitas" },
+      { code: "AZaaaB8", note: "benevolentia attonbitus auctus" },
+      { code: "LHaaai6", note: "apud claro copiose" },
+    ]);
+  });
+
   it("refuses syntax the generator would write out literally", () => {
     for (const pattern of ["a\\d", "(ab){2}", "a|b", "^ab$", "\\w{3}", "[\\d]{2}", "a{1,}", "a{3", "[a-z]{2,4}?", "-+", "[]]", "a{5,2}"]) {
       expect(() => parseSchema(withPattern(pattern)), pattern).toThrow(SchemaError);
