@@ -18,3 +18,5 @@ before they land here.
 
 Seeded 2026-12-11 from Phase 0 (grader) and Phase 1 (first loop run,
 baseline 94.6 → winner 97.2 public / 96.2 held-out, merged as PR #2).
+Run 2 cards added 2026-12-12 (baseline 97.1, NO PROMOTION at margin 1.0;
+all four nodes genuine, combine best on re-grade).

@@ -15,7 +15,8 @@ baseRef: develop
 promotionMargin: 2.0             # total points vs same-run baseline, public and held-out
 regressionBar: 1.0               # max allowed per-category drop vs baseline
 # performanceRegressionBar: 5.0  # wider: perf is load-sensitive, identical code can swing >3 points
-combineTop: 3                    # cherry-pick top N eligible nodes into a combine candidate (0/1 = off)
+combineTop: null                 # null/absent = combine ALL eligible nodes; 0/1 = off; N>=2 = cap at top N
+finalistRepeats: 3               # finalists + baseline graded this many times, ranked by MEDIAN total (perf is noisy)
 allowedPaths:
   - "packages/core/src/**"
   - "packages/core/test/**"
