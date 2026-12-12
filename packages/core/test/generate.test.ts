@@ -117,6 +117,49 @@ describe("cardinality", () => {
     expect(Math.max(...counts.values())).toBeLessThanOrEqual(3);
   });
 
+  it("zipf fan-out decays with parent order, including the last parent", () => {
+    // Stratified Zipf: realised counts track the 1/(i+1) shares, so the decay
+    // survives at child counts where independent draws would drown it in noise.
+    const counts = new Array<number>(30).fill(0);
+    for (const p of generate(rel({ distribution: "zipf" }, 30, 300)).profiles!) counts[(p.user_id as number) - 1]!++;
+    expect(counts[0]!).toBeGreaterThan(counts[1]!);
+    expect(counts[1]!).toBeGreaterThan(counts[4]!);
+    expect(counts[4]!).toBeGreaterThan(counts[29]!);
+    expect(counts[29]!).toBeGreaterThan(0); // the old floor(n^u)-1 sampler never picked the last parent
+    // No tail parent outdraws the head's neighbourhood by chance.
+    expect(Math.max(...counts.slice(10))).toBeLessThan(counts[2]!);
+  });
+
+  it("zipf respects minPerParent as a floor under the skewed total", () => {
+    const counts = new Array<number>(30).fill(0);
+    for (const p of generate(rel({ distribution: "zipf", minPerParent: 2 }, 30, 300)).profiles!) counts[(p.user_id as number) - 1]!++;
+    expect(Math.min(...counts)).toBeGreaterThanOrEqual(2);
+    expect(counts[0]!).toBeGreaterThan(counts[29]! * 4);
+  });
+
+  it("zipf self reference only points at earlier rows and favours them", () => {
+    const data = generate({
+      seed: 42,
+      tables: {
+        employees: {
+          rows: 100,
+          columns: {
+            id: { type: "integer", primaryKey: true },
+            manager_id: { type: "integer", ref: "employees.id", nullable: true, nullRate: 0.1, distribution: "zipf" },
+          },
+        },
+      },
+    });
+    const counts = new Array<number>(100).fill(0);
+    data.employees!.forEach((row, i) => {
+      if (row.manager_id !== null) {
+        expect(row.manager_id as number).toBeLessThanOrEqual(i);
+        counts[(row.manager_id as number) - 1]!++;
+      }
+    });
+    expect(counts[0]!).toBeGreaterThan(counts[50]!);
+  });
+
   it("fails clearly when capacity is impossible", () => {
     expect(() => generate(rel({ unique: true }, 3, 5))).toThrow(/per-parent limit of 1/);
   });
@@ -188,6 +231,94 @@ describe("weighted enums", () => {
     expect(() => parseSchema({ tables: { t: { rows: 1, columns: { status: { type: "string", enumWeights: [1] } } } } })).toThrow(/enumWeights.*enum/);
     expect(() => parseSchema(weighted([1]))).toThrow(/enumWeights.*length/);
     expect(() => parseSchema(weighted([0, 0]))).toThrow(/enumWeights.*positive/);
+  });
+});
+
+describe("stratified enum and null sampling", () => {
+  const counts = (rows: Record<string, unknown>[], col: string) => {
+    const m = new Map<unknown, number>();
+    for (const r of rows) m.set(r[col], (m.get(r[col]) ?? 0) + 1);
+    return m;
+  };
+
+  it("gives exact weighted enum counts, shuffled deterministically", () => {
+    const input = { seed: 11, tables: { orders: { rows: 1000, columns: { status: { type: "string", enum: ["new", "paid"], enumWeights: [9, 1] } } } } };
+    const rows = generate(input).orders!;
+    expect(counts(rows, "status")).toEqual(new Map([["new", 900], ["paid", 100]]));
+    expect(generate(input)).toEqual(generate(input));
+    // A different seed keeps the counts but changes the order.
+    const other = generate(input, { seed: 12 }).orders!;
+    expect(counts(other, "status")).toEqual(counts(rows, "status"));
+    expect(other.map((r) => r.status)).not.toEqual(rows.map((r) => r.status));
+  });
+
+  it("apportions small tables by largest remainder, zero weights excluded", () => {
+    const input = { seed: 4, tables: { t: { rows: 10, columns: { s: { type: "string", enum: ["a", "b", "c", "never"], enumWeights: [1, 1, 1, 0] } } } } };
+    const m = counts(generate(input).t!, "s");
+    expect([...m.values()].sort()).toEqual([3, 3, 4]);
+    expect(m.has("never")).toBe(false);
+  });
+
+  it("gives an exact null count and exact enum counts among non-null rows", () => {
+    const input = {
+      seed: 6,
+      tables: { t: { rows: 100, columns: { s: { type: "string", enum: ["a", "b"], enumWeights: [3, 1], nullable: true, nullRate: 0.25 } } } },
+    };
+    // 25 nulls; of the 75 remaining, quotas are 56.25 / 18.75 -> 56 / 19.
+    expect(counts(generate(input).t!, "s")).toEqual(new Map([[null, 25], ["a", 56], ["b", 19]]));
+  });
+
+  it("rounds null counts to nearest, with .5 ties not always rounding up", () => {
+    const input = (rows: number) => ({ tables: { t: { rows, columns: { s: { type: "string", nullable: true, nullRate: 0.1 } } } } });
+    expect(generate(input(10), { seed: 1 }).t!.filter((r) => r.s === null)).toHaveLength(1);
+    const tieCounts = new Set<number>();
+    for (let seed = 1; seed <= 40; seed++) tieCounts.add(generate(input(5), { seed }).t!.filter((r) => r.s === null).length);
+    expect(tieCounts).toEqual(new Set([0, 1]));
+  });
+
+  it("gives nullable foreign keys exact nulls with valid parents elsewhere", () => {
+    const input = {
+      seed: 8,
+      tables: {
+        users: { rows: 10, columns: { id: { type: "integer", primaryKey: true } } },
+        posts: { rows: 100, columns: { author_id: { type: "integer", ref: "users.id", nullable: true, nullRate: 0.2 } } },
+      },
+    };
+    const rows = generate(input).posts!;
+    expect(rows.filter((r) => r.author_id === null)).toHaveLength(20);
+    for (const r of rows) if (r.author_id !== null) expect(r.author_id as number).toBeGreaterThanOrEqual(1);
+  });
+
+  it("counts the first row of a nullable self-reference among the nulls", () => {
+    const input = {
+      seed: 8,
+      tables: { employees: { rows: 20, columns: { id: { type: "integer", primaryKey: true }, manager_id: { type: "integer", ref: "employees.id", nullable: true, nullRate: 0.25 } } } },
+    };
+    const rows = generate(input).employees!;
+    expect(rows[0]!.manager_id).toBeNull();
+    expect(rows.filter((r) => r.manager_id === null)).toHaveLength(5);
+    rows.forEach((r, i) => {
+      if (r.manager_id !== null) expect(r.manager_id as number).toBeLessThanOrEqual(i);
+    });
+  });
+
+  it("keeps unique enum columns unique (not stratified)", () => {
+    const input = { seed: 2, tables: { t: { rows: 3, columns: { s: { type: "string", enum: ["a", "b", "c"], unique: true } } } } };
+    expect(new Set(generate(input).t!.map((r) => r.s))).toEqual(new Set(["a", "b", "c"]));
+  });
+
+  it("gives deferred cycle foreign keys exact nulls", () => {
+    const input = {
+      seed: 5,
+      tables: {
+        teams: { rows: 4, columns: { id: { type: "integer", primaryKey: true }, lead_id: { type: "integer", ref: "members.id", nullable: true, nullRate: 0.5 } } },
+        members: { rows: 10, columns: { id: { type: "integer", primaryKey: true }, team_id: { type: "integer", ref: "teams.id" } } },
+      },
+    };
+    const data = generate(input);
+    expect(data.teams!.filter((t) => t.lead_id === null)).toHaveLength(2);
+    const memberIds = new Set(data.members!.map((m) => m.id));
+    for (const t of data.teams!) if (t.lead_id !== null) expect(memberIds.has(t.lead_id)).toBe(true);
   });
 });
 

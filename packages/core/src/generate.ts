@@ -4,7 +4,8 @@ import { faker as enFaker } from "@faker-js/faker/locale/en";
 
 const FakerClass = enFaker.constructor as typeof Faker;
 import { columnOrder, planGeneration, type GenerationPlan } from "./graph.js";
-import { compilePattern } from "./pattern.js";
+import { compilePattern, compilePatternGenerator } from "./pattern.js";
+import { fastNext, randBoolean, randFloat2dp, randInt, randUnit, type Next } from "./rng.js";
 import { parseSchema, type Column, type DataSchemaT } from "./schema.js";
 
 export type Row = Record<string, unknown>;
@@ -89,12 +90,6 @@ function toMs(v: number | string | undefined, fallback: number): number {
   return ms;
 }
 
-/** Pick an index in [0, n) with a Zipf-like skew (low indexes are hot). */
-function zipfIndex(faker: Faker, n: number): number {
-  const u = faker.number.float({ min: 0, max: 1 });
-  return Math.min(n - 1, Math.floor(n ** u) - 1);
-}
-
 function resolveOwner(faker: Faker, path: string): unknown {
   const parts = path.split(".");
   parts.pop();
@@ -103,7 +98,8 @@ function resolveOwner(faker: Faker, path: string): unknown {
 
 /**
  * Per-column work hoisted out of the per-row loop (PERF-M1): the faker
- * method is resolved once, `ref`/`after` are split once, and an `after`
+ * method is resolved once, a `pattern` is precompiled once, the lorem word
+ * list is looked up once, `ref`/`after` are split once, and an `after`
  * rule that reads through a foreign key has that key's target split once.
  * Date bounds are parsed once by generateTable for date/datetime columns.
  * None of this consumes RNG, so output for a given seed is unchanged.
@@ -117,6 +113,10 @@ interface ColumnPlan {
   /** Resolved faker method for string faker columns (undefined method = unknown path; the error is still raised lazily, on first use, as before). */
   fakerOwner?: Record<string, unknown>;
   fakerFn?: unknown;
+  /** Precompiled `pattern` expansion (undefined = fall back to faker's fromRegExp, e.g. an empty character class). */
+  patternGenerate?: (faker: Faker, next?: Next) => string;
+  /** Faker's lorem word list, for plain string columns (see generateValue). */
+  loremWords?: string[];
   /** Foreign-key target, split once. */
   refTable?: string;
   refColumn?: string;
@@ -131,6 +131,20 @@ interface ColumnPlan {
   isDeferred?: boolean;
   minimum?: { pool: Row[]; column: string; count: number };
   used?: ParentUsage;
+  /**
+   * Stratified null assignment (see stratifyColumn): which rows are null,
+   * decided up front with an exact count. "none"/"all" avoid an array when
+   * the count is 0 or every row. Undefined = not stratified (per-row draw).
+   */
+  nullMask?: NullMask;
+  /** Stratified enum values aligned by row index, with nulls in the null rows. */
+  enumValues?: unknown[];
+}
+
+type NullMask = Uint8Array | "none" | "all";
+
+function isStratifiedNull(mask: NullMask, index: number): boolean {
+  return mask === "all" || (mask !== "none" && mask[index] === 1);
 }
 
 function planColumn(schema: DataSchemaT, tname: string, cname: string, faker?: Faker): ColumnPlan {
@@ -139,6 +153,19 @@ function planColumn(schema: DataSchemaT, tname: string, cname: string, faker?: F
   if (col.faker && faker) {
     plan.fakerOwner = resolveOwner(faker, col.faker) as Record<string, unknown> | undefined;
     plan.fakerFn = plan.fakerOwner?.[col.faker.split(".").pop()!];
+  }
+  if (faker && col.type === "string" && !col.enum) {
+    if (col.pattern) {
+      // An invalid pattern (schema not run through parseSchema) keeps faker's error, raised per cell as before.
+      try {
+        plan.patternGenerate = compilePatternGenerator(col.pattern);
+      } catch {
+        plan.patternGenerate = undefined;
+      }
+    } else if (!col.faker) {
+      const words = faker.definitions.lorem.word;
+      if (Array.isArray(words) && words.length > 0) plan.loremWords = words;
+    }
   }
   if (col.ref) {
     const [pt, pc] = col.ref.split(".") as [string, string];
@@ -159,12 +186,12 @@ function planColumn(schema: DataSchemaT, tname: string, cname: string, faker?: F
   return plan;
 }
 
-function generateValue(faker: Faker, plan: ColumnPlan, lowerBoundMs?: number): unknown {
+function generateValue(faker: Faker, next: Next, plan: ColumnPlan, lowerBoundMs?: number): unknown {
   const col = plan.col;
   if (col.enum) {
-    if (!col.enumWeights) return faker.helpers.arrayElement(col.enum);
+    if (!col.enumWeights) return col.enum[randInt(faker, next, 0, col.enum.length - 1)]; // helpers.arrayElement's one int draw (none for a single entry)
     const total = col.enumWeights.reduce((sum, weight) => sum + weight, 0);
-    let pick = faker.number.float({ min: 0, max: 1 }) * total;
+    let pick = randUnit(faker, next) * total;
     for (let i = 0; i < col.enumWeights.length; i++) {
       pick -= col.enumWeights[i]!;
       if (pick < 0) return col.enum[i];
@@ -175,11 +202,11 @@ function generateValue(faker: Faker, plan: ColumnPlan, lowerBoundMs?: number): u
   }
   switch (col.type) {
     case "integer":
-      return faker.number.int({ min: Number(col.min ?? 0), max: Number(col.max ?? 1_000_000) });
+      return randInt(faker, next, Number(col.min ?? 0), Number(col.max ?? 1_000_000));
     case "float":
-      return faker.number.float({ min: Number(col.min ?? 0), max: Number(col.max ?? 1000), fractionDigits: 2 });
+      return randFloat2dp(faker, next, Number(col.min ?? 0), Number(col.max ?? 1000));
     case "boolean":
-      return faker.datatype.boolean();
+      return randBoolean(faker, next);
     case "uuid":
       return faker.string.uuid();
     case "email":
@@ -190,15 +217,22 @@ function generateValue(faker: Faker, plan: ColumnPlan, lowerBoundMs?: number): u
       const span = col.within !== undefined && lowerBoundMs !== undefined ? lowerBoundMs + col.within * DAY : undefined;
       const max = Math.min(plan.maxMs ?? (span ?? Math.max(DEFAULT_MAX_DATE, min + 365 * DAY)), span ?? Infinity);
       if (min > max) throw new GenerationError(`Empty date range [${new Date(min).toISOString()}, ${new Date(max).toISOString()}]`);
-      const ms = faker.number.int({ min, max });
+      const ms = randInt(faker, next, min, max);
       return col.type === "date" ? isoDate(ms) : isoDateTime(ms);
     }
     case "string": {
-      if (col.pattern) return faker.helpers.fromRegExp(col.pattern);
+      if (col.pattern) return plan.patternGenerate ? plan.patternGenerate(faker, next) : faker.helpers.fromRegExp(col.pattern);
       if (col.faker) {
         const fn = plan.fakerFn;
         if (typeof fn !== "function") throw new GenerationError(`Unknown faker path "${col.faker}"`);
         return String((fn as () => unknown).call(plan.fakerOwner));
+      }
+      // faker.lorem.words(3), without its per-word copy of the ~1000-word list (and helpers.multiple's
+      // Array.from): each word is one arrayElement pick, i.e. one number.int({max}) — same draws, same output.
+      const words = plan.loremWords;
+      if (words) {
+        const max = words.length - 1;
+        return words[randInt(faker, next, 0, max)] + " " + words[randInt(faker, next, 0, max)] + " " + words[randInt(faker, next, 0, max)];
       }
       return faker.lorem.words(3);
     }
@@ -221,6 +255,15 @@ export class ParentUsage {
   private readonly counts: number[] = [];
   /** next[i] is i while parent i has room; once full it points further along. */
   private readonly next: number[] = [];
+  /**
+   * Stratified Zipf state (see pickZipf): a min-heap of parent indexes keyed by `zipfAt`, the virtual time of
+   * each parent's next scheduled child. `zipfSeen` parents have been scheduled; `zipfTime` is the virtual time
+   * of the most recent pick, so parents joining a growing pool (self references) schedule from "now".
+   */
+  private readonly zipfHeap: number[] = [];
+  private readonly zipfAt: number[] = [];
+  private zipfSeen = 0;
+  private zipfTime = 0;
 
   private ensure(size: number): void {
     // Growing pools (self references) add parents with room at the end.
@@ -247,11 +290,11 @@ export class ParentUsage {
 
   /**
    * Take one slot from the first parent at or after `start` (wrapping round) with room under `cap`, as a forward
-   * probe would. Undefined when every parent is full. With no cap nothing needs tracking.
+   * probe would. Undefined when every parent is full. Children are counted even with no cap: a later zipf pick
+   * for the same column (after minPerParent's required children) schedules around the counts already taken.
    */
   pick(start: number, poolSize: number, cap: number): number | undefined {
     if (poolSize === 0) return undefined;
-    if (cap === Infinity) return start;
     this.ensure(poolSize);
     let idx = this.find(start, poolSize);
     if (idx >= poolSize) {
@@ -262,16 +305,96 @@ export class ParentUsage {
     if (this.counts[idx]! >= cap) this.next[idx] = idx + 1;
     return idx;
   }
+
+  /** Heap order for zipf scheduling: earliest next child first, lower parent index breaks ties. */
+  private zipfBefore(a: number, b: number): boolean {
+    return this.zipfAt[a]! < this.zipfAt[b]! || (this.zipfAt[a] === this.zipfAt[b] && a < b);
+  }
+
+  private zipfPush(idx: number): void {
+    const heap = this.zipfHeap;
+    let i = heap.length;
+    heap.push(idx);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (!this.zipfBefore(heap[i]!, heap[parent]!)) break;
+      const tmp = heap[i]!;
+      heap[i] = heap[parent]!;
+      heap[parent] = tmp;
+      i = parent;
+    }
+  }
+
+  private zipfPop(): number | undefined {
+    const heap = this.zipfHeap;
+    if (heap.length === 0) return undefined;
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const left = 2 * i + 1;
+        const right = left + 1;
+        let smallest = i;
+        if (left < heap.length && this.zipfBefore(heap[left]!, heap[smallest]!)) smallest = left;
+        if (right < heap.length && this.zipfBefore(heap[right]!, heap[smallest]!)) smallest = right;
+        if (smallest === i) break;
+        const tmp = heap[i]!;
+        heap[i] = heap[smallest]!;
+        heap[smallest] = tmp;
+        i = smallest;
+      }
+    }
+    return top;
+  }
+
+  /**
+   * Take one slot with a true Zipf (power-law, exponent 1) fan-out: parent `i` is due a share `1/(i+1)` of the
+   * children relative to parent 0, so a few early parents enrol most children and every parent, including the
+   * last, can be picked. Independent draws from those shares leave the realised counts noisy enough that the
+   * decay often disappears at small child counts (a tail parent outdrawing its neighbour by chance), so picks
+   * are stratified instead: each parent's children are scheduled evenly in virtual time, one every `i+1` units
+   * starting from a random phase, and the earliest-scheduled parent takes the next child. Realised counts then
+   * track the Zipf shares within about one child, while the phase keeps the order (and the exact rounding)
+   * seed-dependent. A parent at `cap` leaves the schedule, so the remaining shares renormalise smoothly rather
+   * than spilling onto its neighbour. Undefined when every parent is full.
+   */
+  pickZipf(faker: Faker, next: Next, poolSize: number, cap: number): number | undefined {
+    if (poolSize === 0) return undefined;
+    this.ensure(poolSize);
+    // Schedule parents not seen yet: the whole pool on the first pick, then each new row of a self reference.
+    // Children already taken (minPerParent) count towards a parent's share, and a late joiner starts from the
+    // current virtual time instead of competing for children scheduled before it existed.
+    for (; this.zipfSeen < poolSize; this.zipfSeen++) {
+      const i = this.zipfSeen;
+      if (this.counts[i]! >= cap) continue;
+      const phase = randUnit(faker, next);
+      this.zipfAt[i] = Math.max(this.zipfTime, this.counts[i]! * (i + 1)) + phase * (i + 1);
+      this.zipfPush(i);
+    }
+    const idx = this.zipfPop();
+    if (idx === undefined) return undefined;
+    this.zipfTime = this.zipfAt[idx]!;
+    this.counts[idx] = this.counts[idx]! + 1;
+    if (this.counts[idx]! >= cap) {
+      this.next[idx] = idx + 1; // full: leaves the schedule (and the union-find knows)
+    } else {
+      this.zipfAt[idx] = this.zipfAt[idx]! + (idx + 1);
+      this.zipfPush(idx);
+    }
+    return idx;
+  }
 }
 
 /**
  * Choose a parent row index for a foreign key, honouring the distribution and the per-parent cap (moving on from
  * the pick when a parent is full). Returns undefined when every parent is at capacity.
  */
-function pickParent(faker: Faker, col: Column, poolSize: number, used: ParentUsage): number | undefined {
+function pickParent(faker: Faker, next: Next, col: Column, poolSize: number, used: ParentUsage): number | undefined {
   if (poolSize === 0) return undefined;
-  const start = col.distribution === "zipf" ? zipfIndex(faker, poolSize) : faker.number.int({ min: 0, max: poolSize - 1 });
-  return used.pick(start, poolSize, parentCap(col));
+  if (col.distribution === "zipf") return used.pickZipf(faker, next, poolSize, parentCap(col));
+  return used.pick(randInt(faker, next, 0, poolSize - 1), poolSize, parentCap(col));
 }
 
 export interface GenerateOptions {
@@ -313,6 +436,7 @@ export function generate(input: unknown, opts: GenerateOptions = {}): Dataset {
   const seed = opts.seed ?? schema.seed ?? 1;
   const faker = new FakerClass({ locale: enFaker.rawDefinitions });
   faker.seed(seed);
+  const next = fastNext(faker);
 
   const pending = llmColumns(schema);
   if (pending.length > 0 && !opts.deferLlm) {
@@ -339,9 +463,9 @@ export function generate(input: unknown, opts: GenerateOptions = {}): Dataset {
 
   const data: Dataset = {};
   for (const level of plan.levels) {
-    for (const tname of level) data[tname] = generateTable(schema, tname, data, faker, deferred, usage, columnOrders);
+    for (const tname of level) data[tname] = generateTable(schema, tname, data, faker, next, deferred, usage, columnOrders);
   }
-  for (const key of plan.deferred) fillDeferred(schema, key, data, faker, usage);
+  for (const key of plan.deferred) fillDeferred(schema, key, data, faker, next, usage);
   validate(schema, data, { skipLlm: pending.length > 0 });
   return data;
 }
@@ -360,11 +484,154 @@ function requiredParent(pool: Row[], parentColumn: string, count: number, rowInd
   return pool[index]![parentColumn];
 }
 
+/**
+ * Stratified (exact-count) sampling for enum proportions and nullRate.
+ *
+ * Per-row iid draws make small tables' proportions noisy: 10 rows at
+ * nullRate 0.1 get 0 or 3 nulls as often as 1, and a 3-way enum over 10 rows
+ * is rarely near thirds. Instead the count of each outcome is fixed up front
+ * (largest-remainder apportionment for enums, nearest count for nulls) and
+ * the assignment to rows is shuffled with the seeded RNG, so proportions are
+ * as close to the schema's as integer counts allow while row order stays
+ * random and the same seed still reproduces the same dataset.
+ *
+ * Scope limits (columns that keep the old per-row draws):
+ * - unique / primaryKey columns: exact enum counts would force duplicates,
+ *   and an exact non-null count could make a tight unique column
+ *   unsatisfiable where iid draws sometimes leave enough nulls.
+ * - enum on a foreign key or `after` column: the value is not drawn from
+ *   the enum there (the ref/after rule wins), so there is nothing to stratify.
+ * - deferred foreign keys are stratified in fillDeferred instead.
+ * Nullable foreign keys (including self-references and the discretionary
+ * rows past a minPerParent prefix) do get exact null counts; the existing
+ * fallbacks still apply on top, so capacity exhaustion or an empty parent
+ * pool can only add nulls, never break an invariant.
+ */
+/** In-place Fisher-Yates shuffle of arr[start..] with the seeded RNG. */
+function shuffleTail<T>(faker: Faker, next: Next, arr: T[], start?: number): void;
+function shuffleTail(faker: Faker, next: Next, arr: Uint8Array, start?: number): void;
+function shuffleTail(faker: Faker, next: Next, arr: { length: number; [index: number]: unknown }, start = 0): void {
+  for (let i = arr.length - 1; i > start; i--) {
+    const j = start + randInt(faker, next, 0, i - start);
+    const tmp = arr[i]!;
+    arr[i] = arr[j]!;
+    arr[j] = tmp;
+  }
+}
+
+/**
+ * How many of `eligible` rows are null at `rate`: the nearest count, with an
+ * exact .5 tie broken by a seeded coin flip so repeated small tables do not
+ * systematically round up (5 rows at 0.1 would otherwise always get 1 null).
+ */
+function exactNullCount(faker: Faker, next: Next, eligible: number, rate: number): number {
+  const exact = eligible * rate;
+  const floor = Math.floor(exact);
+  const frac = exact - floor;
+  if (frac > 0.5 + 1e-9) return floor + 1;
+  if (frac < 0.5 - 1e-9) return floor;
+  return randUnit(faker, next) < 0.5 ? floor + 1 : floor;
+}
+
+/**
+ * A shuffled mask with exactly the stratified number of nulls among rows
+ * [eligibleStart, rows). Rows before eligibleStart (the required
+ * minPerParent prefix) are never null. With forceFirst (self-references)
+ * row 0 takes one of the nulls when there is at least one: it has no earlier
+ * row to point at, so it would be null anyway and might as well count.
+ */
+function buildNullMask(faker: Faker, next: Next, rows: number, eligibleStart: number, rate: number, forceFirst = false): NullMask {
+  const eligible = rows - eligibleStart;
+  let count = exactNullCount(faker, next, eligible, rate);
+  if (count <= 0) return "none";
+  if (eligibleStart === 0 && count >= rows) return "all";
+  const mask = new Uint8Array(rows);
+  let start = eligibleStart;
+  if (forceFirst && eligibleStart === 0 && rows > 0) {
+    mask[0] = 1;
+    count--;
+    start = 1;
+  }
+  for (let i = 0; i < count; i++) mask[start + i] = 1;
+  if (count > 0 && count < rows - start) shuffleTail(faker, next, mask, start);
+  return mask;
+}
+
+/**
+ * Largest-remainder apportionment of `n` rows over enum weights: each value
+ * gets floor(quota), and the leftover rows go to the largest fractional
+ * parts. Ties at the cutoff (equal weights on a small table) are broken by
+ * a seeded shuffle so the same value does not always win the extra row.
+ * Zero-weight values have quota and fraction 0 and never receive a row.
+ */
+function enumCounts(faker: Faker, next: Next, weights: number[], n: number): number[] {
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  const counts = new Array<number>(weights.length);
+  const fracs = new Array<number>(weights.length);
+  let assigned = 0;
+  for (let i = 0; i < weights.length; i++) {
+    const quota = (n * weights[i]!) / total;
+    counts[i] = Math.floor(quota);
+    fracs[i] = quota - counts[i]!;
+    assigned += counts[i]!;
+  }
+  const remainder = n - assigned;
+  if (remainder > 0) {
+    const cutoff = [...fracs].sort((a, b) => b - a)[remainder - 1]!;
+    const tied: number[] = [];
+    let need = remainder;
+    for (let i = 0; i < weights.length; i++) {
+      if (fracs[i]! > cutoff + 1e-9) {
+        counts[i]!++;
+        need--;
+      } else if (weights[i]! > 0 && fracs[i]! >= cutoff - 1e-9) {
+        tied.push(i);
+      }
+    }
+    if (need < tied.length) shuffleTail(faker, next, tied);
+    for (let i = 0; i < need; i++) counts[tied[i]!]!++;
+  }
+  return counts;
+}
+
+/** Decide a column's stratified null mask and/or enum values before the row loop. */
+function stratifyColumn(faker: Faker, next: Next, tname: string, plan: ColumnPlan, rows: number): void {
+  const col = plan.col;
+  if (plan.isDeferred || col.unique || col.primaryKey) return;
+  if (col.enum && !col.ref && !col.after && !col.llm) {
+    // Nulls and enum values are apportioned jointly into one shuffled array
+    // (enum proportions apply to the non-null rows), so a nullable enum
+    // costs one shuffle instead of a mask shuffle plus a values shuffle.
+    // A minimum prefix cannot occur here: minPerParent is foreign-keys only.
+    const nulls = col.nullable ? exactNullCount(faker, next, rows, col.nullRate ?? 0.1) : 0;
+    const n = rows - nulls;
+    const values: unknown[] = new Array(rows).fill(null, 0, nulls);
+    let distinct = 0;
+    if (n > 0) {
+      const weights = col.enumWeights ?? new Array<number>(col.enum.length).fill(1);
+      const counts = enumCounts(faker, next, weights, n);
+      let pos = nulls;
+      for (let i = 0; i < col.enum.length; i++) {
+        if (counts[i]! > 0) distinct++;
+        for (let k = 0; k < counts[i]!; k++) values[pos++] = col.enum[i];
+      }
+    }
+    if (distinct > 1 || (nulls > 0 && n > 0)) shuffleTail(faker, next, values);
+    plan.enumValues = values;
+    return;
+  }
+  if (col.nullable) {
+    const eligibleStart = plan.minimum ? Math.min(rows, plan.minimum.pool.length * plan.minimum.count) : 0;
+    plan.nullMask = buildNullMask(faker, next, rows, eligibleStart, col.nullRate ?? 0.1, plan.refTable === tname);
+  }
+}
+
 function generateTable(
   schema: DataSchemaT,
   tname: string,
   data: Dataset,
   faker: Faker,
+  next: Next,
   deferred: Set<string>,
   usage: Map<string, ParentUsage>,
   columnOrders: Record<string, string[]>,
@@ -397,6 +664,7 @@ function generateTable(
     plan.isDeferred = deferred.has(key);
     plan.minimum = minimums.get(plan.name);
     plan.used = usageFor(usage, key);
+    stratifyColumn(faker, next, tname, plan, table.rows);
   }
 
   for (let i = 0; i < table.rows; i++) {
@@ -410,10 +678,14 @@ function generateTable(
         : minimum && i < minimum.pool.length * minimum.count
         ? requiredParent(minimum.pool, minimum.column, minimum.count, i, col, plan.used!)
         : col.llm
-        ? col.nullable && faker.number.float({ min: 0, max: 1 }) < (col.nullRate ?? 0.1)
-          ? null
-          : undefined
-        : generateCell(tname, plan, i, row, rows, data, faker, seen, plan.used!, deferred);
+        ? plan.nullMask !== undefined
+          ? isStratifiedNull(plan.nullMask, i)
+            ? null
+            : undefined
+          : col.nullable && randUnit(faker, next) < (col.nullRate ?? 0.1)
+            ? null
+            : undefined
+        : generateCell(tname, plan, i, row, rows, data, faker, next, seen, plan.used!, deferred);
     }
     rows.push(row);
   }
@@ -428,20 +700,25 @@ function generateCell(
   earlier: Row[],
   data: Dataset,
   faker: Faker,
+  next: Next,
   seen: Map<string, Set<unknown>>,
   used: ParentUsage,
   deferred: Set<string>,
 ): unknown {
   const col = plan.col;
   const where = plan.where ?? `${tname}.${plan.name}`;
-  if (col.nullable && faker.number.float({ min: 0, max: 1 }) < (col.nullRate ?? 0.1)) return null;
+  // Stratified enum value for this row, nulls included (non-unique, non-ref, non-after only).
+  if (plan.enumValues) return plan.enumValues[index];
+  if (plan.nullMask !== undefined) {
+    if (isStratifiedNull(plan.nullMask, index)) return null;
+  } else if (col.nullable && randUnit(faker, next) < (col.nullRate ?? 0.1)) return null;
 
   if (col.ref) {
     const pt = plan.refTable!;
     const pc = plan.refColumn!;
     // Self reference: only point at earlier rows so no cycle forms.
     const pool = pt === tname ? earlier : (data[pt] ?? []);
-    const pick = pickParent(faker, col, pool.length, used);
+    const pick = pickParent(faker, next, col, pool.length, used);
     if (pick === undefined) {
       if (col.nullable) return null;
       throw new GenerationError(
@@ -466,12 +743,12 @@ function generateCell(
     return index + 1; // sequential ids: unique by construction
   }
 
-  if (!unique) return generateValue(faker, plan, lower);
+  if (!unique) return generateValue(faker, next, plan, lower);
   const attempts = 50;
   const set = seen.get(plan.name) ?? new Set<unknown>();
   seen.set(plan.name, set);
   for (let a = 0; a < attempts; a++) {
-    const v = generateValue(faker, plan, lower);
+    const v = generateValue(faker, next, plan, lower);
     if (!set.has(v)) {
       set.add(v);
       return v;
@@ -486,6 +763,7 @@ function fillDeferred(
   key: string,
   data: Dataset,
   faker: Faker,
+  next: Next,
   usage: Map<string, ParentUsage>,
 ): void {
   const [tname, cname] = key.split(".") as [string, string];
@@ -493,12 +771,15 @@ function fillDeferred(
   const [pt, pc] = col.ref!.split(".") as [string, string];
   const pool = data[pt] ?? [];
   const used = usageFor(usage, key);
-  for (const row of data[tname] ?? []) {
-    if (faker.number.float({ min: 0, max: 1 }) < (col.nullRate ?? 0.1)) continue; // stays null
-    const pick = pickParent(faker, col, pool.length, used);
-    if (pick === undefined) continue; // parents full: nullable, so leave null
+  const rows = data[tname] ?? [];
+  // Exact null count here too; capacity exhaustion can still add nulls below.
+  const nullMask = buildNullMask(faker, next, rows.length, 0, col.nullRate ?? 0.1);
+  rows.forEach((row, i) => {
+    if (isStratifiedNull(nullMask, i)) return; // stays null
+    const pick = pickParent(faker, next, col, pool.length, used);
+    if (pick === undefined) return; // parents full: nullable, so leave null
     row[cname] = pool[pick]![pc];
-  }
+  });
 }
 
 interface RowIndex {
