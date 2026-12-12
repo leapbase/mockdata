@@ -1,7 +1,8 @@
 # RSI loop scripts (grader Phase 0, orchestrator Phase 2)
 
 Deterministic grader + loop orchestrator for the mockdata RSI loop.
-Design: `docs/rsi-loop-design.md`. Skill cards: `docs/rsi/skill-cards/`.
+Design: `docs/rsi-loop-design.md`. Steps and findings:
+`docs/rsi/steps-and-findings.md`. Skill cards: `docs/rsi/skill-cards/`.
 
 ## Run
 
