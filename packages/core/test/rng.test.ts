@@ -38,10 +38,11 @@ describe("fast RNG draws", () => {
   });
 
   it("keeps same-seed output identical across every fast path", () => {
-    // Pinned combined output: stratified enum/nullRate and true-Zipf fan-out
-    // intentionally change same-seed values for those columns vs the old iid
-    // draws; the fast RNG paths themselves are draw-for-draw identical to
-    // faker (proven above). This pin guards the combined determinism across
+    // Pinned combined output: stratified enum/nullRate, true-Zipf fan-out and
+    // balanced uniform fan-out (pid2) intentionally change same-seed values
+    // for those columns vs the old iid draws; the fast RNG paths themselves
+    // are draw-for-draw identical to faker (proven above). This pin guards
+    // the combined determinism across
     // zipf + plain refs, plain/weighted/singleton enums, float, integer
     // (incl. min === max, which draws nothing), date, pattern classes and
     // quantifiers, nullable, boolean and lorem picks.
@@ -71,7 +72,7 @@ describe("fast RNG draws", () => {
       },
     };
     expect(generate(schema)).toEqual(JSON.parse(
-      '{"p":[{"id":1,"name":"spectaculum depopulo tremo"},{"id":2,"name":"addo titulus maxime"},{"id":3,"name":"coadunatio adipiscor vulariter"},{"id":4,"name":"absconditus tepesco tametsi"},{"id":5,"name":"crapula depulso vetus"}],"e":[{"id":1,"pid":5,"pid2":5,"kind":"b","wk":"y","one":"only","amt":0.52,"n":11,"fixed":7,"d":"2023-12-05","code":"OB-56","opt":"adddee","note":"casus volo deleniti","flag":true},{"id":2,"pid":1,"pid2":3,"kind":"a","wk":"x","one":"only","amt":-1.23,"n":12,"fixed":7,"d":"2023-11-30","code":"YV-47","opt":"adee","note":null,"flag":true},{"id":3,"pid":3,"pid2":4,"kind":"a","wk":"x","one":"only","amt":4.77,"n":17,"fixed":7,"d":"2023-08-20","code":"FH-13","opt":"adddee","note":"accendo coma administratio","flag":false},{"id":4,"pid":4,"pid2":4,"kind":"c","wk":"y","one":"only","amt":3.27,"n":20,"fixed":7,"d":"2023-02-25","code":"MO-57","opt":"adee","note":null,"flag":true},{"id":5,"pid":2,"pid2":4,"kind":"c","wk":"x","one":"only","amt":-2.57,"n":19,"fixed":7,"d":"2023-06-19","code":"RJ-12","opt":"dee","note":null,"flag":false},{"id":6,"pid":1,"pid2":2,"kind":"b","wk":"x","one":"only","amt":2.45,"n":17,"fixed":7,"d":"2023-10-08","code":"UN-29","opt":"ddee","note":"arma dignissimos timor","flag":true}]}',
+      '{"p":[{"id":1,"name":"spectaculum depopulo tremo"},{"id":2,"name":"addo titulus maxime"},{"id":3,"name":"coadunatio adipiscor vulariter"},{"id":4,"name":"absconditus tepesco tametsi"},{"id":5,"name":"crapula depulso vetus"}],"e":[{"id":1,"pid":3,"pid2":3,"kind":"a","wk":"y","one":"only","amt":-4.59,"n":15,"fixed":7,"d":"2023-08-22","code":"UV-29","opt":"dee","note":"inflammatio cotidie barba","flag":false},{"id":2,"pid":1,"pid2":1,"kind":"b","wk":"x","one":"only","amt":4.4,"n":19,"fixed":7,"d":"2023-06-07","code":"SW-04","opt":"adddee","note":"sufficio repellat basium","flag":true},{"id":3,"pid":2,"pid2":1,"kind":"c","wk":"y","one":"only","amt":-3.4,"n":13,"fixed":7,"d":"2023-09-19","code":"YA-30","opt":"adddee","note":"trepide versus argumentum","flag":true},{"id":4,"pid":1,"pid2":5,"kind":"c","wk":"x","one":"only","amt":0.46,"n":15,"fixed":7,"d":"2023-09-20","code":"VG-16","opt":"dddee","note":null,"flag":true},{"id":5,"pid":5,"pid2":4,"kind":"b","wk":"x","one":"only","amt":1.91,"n":13,"fixed":7,"d":"2023-02-07","code":"HE-25","opt":"dddee","note":null,"flag":false},{"id":6,"pid":1,"pid2":2,"kind":"a","wk":"x","one":"only","amt":2.7,"n":18,"fixed":7,"d":"2023-07-11","code":"GZ-14","opt":"ddee","note":null,"flag":false}]}',
     ));
   });
 });
