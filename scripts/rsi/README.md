@@ -1,6 +1,7 @@
-# RSI grader (Phase 0)
+# RSI loop scripts (grader Phase 0, orchestrator Phase 2)
 
-Deterministic grader for the mockdata RSI loop. Design: `docs/rsi-loop-design.md`.
+Deterministic grader + loop orchestrator for the mockdata RSI loop.
+Design: `docs/rsi-loop-design.md`. Skill cards: `docs/rsi/skill-cards/`.
 
 ## Run
 
@@ -47,3 +48,50 @@ Fairness rule: only declared semantics are scored. Zipf is scored as
 "few parents dominate, earlier parents heavier" (Gini band + monotone
 decay), not against the exact current zipf formula, so a better zipf
 implementation can still win.
+
+## Orchestrator (Phase 2)
+
+Runs one bounded loop run from a config file: grade baseline, run worker
+commands in isolated git worktrees, grade nodes **sequentially** (parallel
+grading corrupts the performance category), select, optionally combine top
+nodes by cherry-pick, grade held-out for baseline + top candidate, and
+write `journal.jsonl` + `RUN-REPORT.md` in the work root (outside the repo).
+
+```bash
+cp scripts/rsi/task.example.yaml ~/rsi-task.yaml   # edit: goal, nodes, worker command
+node scripts/rsi/orchestrator.mjs --config ~/rsi-task.yaml --dry-run
+node scripts/rsi/orchestrator.mjs --config ~/rsi-task.yaml
+```
+
+Config (YAML or JSON; see `task.example.yaml` for the annotated schema):
+`goal`, `baseRef`, `nodes[{id, hypothesis, workerCommand}]` (or top-level
+`workerCommand`), `budgets{maxNodes, workerTimeoutMinutes,
+wallClockMinutes, usdCap}` (usdCap is recorded only — generic worker spend
+cannot be enforced), `promotionMargin` (default 2.0), `regressionBar`
+(default 1.0; `performanceRegressionBar` default 5.0 because perf is
+load-sensitive — identical code swung >3 points in e2e testing), `combineTop`, `allowedPaths`, `heldoutDir` (external only),
+`workRoot` (default `~/mockdata-rsi-runs/<runId>`), `graderArgs`.
+
+Worker commands are arbitrary shell commands (Claude Code headless, another
+agent CLI, or a plain script — see the example config for both). Placeholders
+`{id} {hypothesis} {worktree} {baseRef} {branch}` are substituted
+shell-quoted; env vars `RSI_NODE_ID`, `RSI_HYPOTHESIS`, `RSI_WORKTREE`,
+`RSI_BASE_REF`, `RSI_BASE_SHA`, `RSI_BRANCH`, `RSI_RUN_ID`, `RSI_GOAL` are
+set. The held-out location is deliberately not passed to workers. Workers
+that leave uncommitted changes get them auto-committed on their node branch;
+workers are killed (whole process group) on timeout.
+
+Safety: the orchestrator never pushes or merges, refuses a workRoot or
+held-out dir inside the repo, refuses a dirty base checkout
+(`--allow-dirty` exists for orchestrator development), flags allowed-path
+violations and excludes those nodes from selection, and reports combine
+cherry-pick conflicts instead of forcing them. Promotion verdict requires
+≥ margin on public grading and held-out grading (when configured), zero
+gate failures, and no category regression beyond the bar. A promoted
+candidate is a local branch `rsi/<runId>-<node>` (or `-combine`) for human
+PR review.
+
+Known limits: no sandbox isolation yet (held-out is withheld by env
+omission, not by filesystem permissions), no resume, USD budget not
+enforced, Designer/Reviewer/Memorize roles are still human/coordinator
+steps around the run.

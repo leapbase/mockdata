@@ -1,6 +1,6 @@
 # mockdata RSI loop — design
 
-Date: 2026-12-11. Status: Phase 0 grader built (`scripts/rsi/grader.mjs`); loop not built.
+Date: 2026-12-11. Status: Phase 0 grader merged (PR #1); Phase 1 manual run done and winner merged (PR #2, baseline 94.6 → 97.2 public); Phase 2 orchestrator + skill cards in branch `rsi/phase2-orchestrator`.
 Reference pattern: AIBuildAI LLM-Post-Train Agent (experiment tree + frozen grader + knowledge base + memorize; meta search later).
 
 ## 1. Objective (v1)
@@ -13,7 +13,7 @@ Out of scope v1: schema-format changes (additive features are a v2 decision), LL
 
 ## 2. Where it lives
 
-Grader code lives in this repo (`scripts/rsi/`); public grader code is fine — AIBuildAI open-sources theirs too, and the scoring rules are not the secret. What must never be committed is the held-out benchmark: held-out schemas and their seeds/specs live outside the repo and the grader loads them from an external directory (`--heldout <dir>` or env `MOCKDATA_RSI_HELDOUT_DIR`). Run journals and skill cards likewise stay out of the public repo (private storage) until there is a reason to publish them.
+Grader code lives in this repo (`scripts/rsi/`); public grader code is fine — AIBuildAI open-sources theirs too, and the scoring rules are not the secret. What must never be committed is the held-out benchmark: held-out schemas and their seeds/specs live outside the repo and the grader loads them from an external directory (`--heldout <dir>` or env `MOCKDATA_RSI_HELDOUT_DIR`). Run journals stay out of the public repo (work root outside the repo). Skill cards are public-safe by rule (no held-out contents) and live in `docs/rsi/skill-cards/` from Phase 2, so workers in any worktree can read them.
 
 Critical: held-out cases must NOT be reachable from a worker's worktree. Workers get a worktree of mockdata `develop` only; the grader runs outside the worktree, read-only, with the held-out directory mounted only for the grader process, and workers see aggregate + per-category scores, never the held-out cases or seeds. This is the anti-reward-hacking boundary (PostTrainBench observed agents training on the test set when they could reach it).
 
@@ -60,7 +60,7 @@ Fixed tree search in v1. Meta search (agent writes the search topology, AIBuildA
 
 ## 5. Knowledge base (skill cards)
 
-Plain Markdown files first, in private storage outside this repo; MCP service only if file retrieval starts hurting. Categories, mirroring AIBuildAI's four corpora:
+Plain Markdown files first, in `docs/rsi/skill-cards/` (public-safe only: no held-out schemas/seeds/case scores); MCP service only if file retrieval starts hurting. Categories, mirroring AIBuildAI's four corpora:
 - `workflow/` — how a run proceeds, promotion rules.
 - `strategies/` — generation techniques (stratified sampling, zipf calibration, constraint propagation, correlated sampling) with measured outcomes.
 - `schema-semantics/` — what each schema feature promises (distribution, nullRate, after, maxPerParent, unique/pattern) and its known failure modes.
@@ -85,7 +85,7 @@ Budget suggestion: 12 nodes, 4 h wall clock, USD cap set in task.yaml (start ~$2
 
 - Phase 0 — Grader only. Baseline current develop; verify score is stable across repeat runs (perf noise bounded). No agents.
 - Phase 1 — Manual loop. One supervised run, human selector, prove a winner beats baseline or learn why not.
-- Phase 2 — Orchestrator script: worktrees, journal (JSONL), budgets, resume, report generation.
+- Phase 2 — Orchestrator script: worktrees, journal (JSONL), budgets, report generation. (Resume and sandbox isolation deferred; held-out withheld by env omission, not filesystem permissions.)
 - Phase 3 — Memorize + skill-card approval flow; weekly overnight cadence if Phase 1–2 earn trust.
 - Phase 4 — Second loop target: `infer` accuracy (DB/OpenAPI/CSV → schema fidelity, also deterministically gradable). Meta search evaluation.
 

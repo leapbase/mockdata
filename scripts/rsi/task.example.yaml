@@ -1,0 +1,57 @@
+# Example RSI loop task config (Phase 2 orchestrator).
+# Copy outside the repo, edit, run:
+#   node scripts/rsi/orchestrator.mjs --config ~/rsi-task.yaml --dry-run
+#   node scripts/rsi/orchestrator.mjs --config ~/rsi-task.yaml
+#
+# This mirrors the Phase 1 setup (4 dissimilar nodes, distribution + perf).
+# The orchestrator never pushes or merges; promotion = a branch a human
+# reviews and turns into a PR.
+
+goal: "Improve @mockdata/core distribution fidelity and scale performance"
+baseRef: develop
+# runId: phase2-example          # default: timestamped; branches rsi/<runId>-<node>
+# workRoot: ~/mockdata-rsi-runs/phase2-example   # default ~/mockdata-rsi-runs/<runId>; must be outside repo
+# heldoutDir: ~/private/mockdata-heldout         # external only, NEVER committed; withheld from workers
+promotionMargin: 2.0             # total points vs same-run baseline, public and held-out
+regressionBar: 1.0               # max allowed per-category drop vs baseline
+# performanceRegressionBar: 5.0  # wider: perf is load-sensitive, identical code can swing >3 points
+combineTop: 3                    # cherry-pick top N eligible nodes into a combine candidate (0/1 = off)
+allowedPaths:
+  - "packages/core/src/**"
+  - "packages/core/test/**"
+budgets:
+  maxNodes: 12
+  workerTimeoutMinutes: 45
+  wallClockMinutes: 240
+  usdCap: 25                     # recorded in journal/report only; generic worker spend is not enforceable here
+# graderArgs: ["--seeds", "5"]   # extra flags passed to grader.mjs
+
+# Default worker command for nodes without their own. Any shell command works;
+# placeholders {id} {hypothesis} {worktree} {baseRef} {branch} are substituted
+# shell-quoted, and RSI_NODE_ID / RSI_HYPOTHESIS / RSI_WORKTREE / RSI_BASE_REF /
+# RSI_BASE_SHA / RSI_BRANCH / RSI_RUN_ID / RSI_GOAL are set in the environment.
+# Held-out location is deliberately not passed.
+#
+# Claude Code headless example (adjust model/flags to your install):
+workerCommand: >-
+  claude -p "You are an RSI loop worker in a git worktree of leapbase/mockdata.
+  Hypothesis ($RSI_NODE_ID): $RSI_HYPOTHESIS
+  Implement only this hypothesis in packages/core/src/** and packages/core/test/**.
+  No schema-format or public-API breaking changes, no new dependencies.
+  Do not edit scripts/rsi/**, docs/**, or examples/**. Do not push.
+  Run: npx tsc -p packages/core && npx vitest run packages/core/test && node scripts/rsi/grader.mjs --strict
+  Commit your work with a clear message. Report grader total and risks."
+  --permission-mode acceptEdits
+#
+# Fake worker (no LLM) for smoke-testing the orchestrator itself:
+# workerCommand: "echo fake worker $RSI_NODE_ID: $RSI_HYPOTHESIS"
+
+nodes:
+  - id: a-perf
+    hypothesis: "Performance: profile generate() hot path; behavior-preserving optimization (same-seed output hash-checked)"
+  - id: b-distribution
+    hypothesis: "Distribution: exact/stratified sampling for enum proportions and nullRate, preserving determinism"
+  - id: c-zipf
+    hypothesis: "FK distribution: zipf calibration / fan-out shaping so realized skew matches declared semantics"
+  - id: d-date-numeric
+    hypothesis: "Date/numeric distribution: after/within lag distribution and numeric range fidelity"
