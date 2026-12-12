@@ -1,6 +1,6 @@
 # mockdata RSI loop — design
 
-Date: 2026-12-11. Status: Phase 0 grader merged (PR #1); Phase 1 manual run done and winner merged (PR #2, baseline 94.6 → 97.2 public); Phase 2 orchestrator + skill cards in branch `rsi/phase2-orchestrator`.
+Date: 2026-12-11. Status: Phases 0–2 and runs 2–3 done, PRs #1–#5 merged to develop (grader 94.6 → 98.5). Narrative record: `docs/rsi/steps-and-findings.md`.
 Reference pattern: AIBuildAI LLM-Post-Train Agent (experiment tree + frozen grader + knowledge base + memorize; meta search later).
 
 ## 1. Objective (v1)
