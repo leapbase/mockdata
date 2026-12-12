@@ -1,6 +1,6 @@
 # RSI loop for mockdata — steps and findings
 
-Written 2026-12-12, after PRs #1–#5 merged to `develop`. This document records
+Written 2026-12-12, after PRs #1–#7 merged to `develop`. This document records
 what was built, in what order, what each run found, and what remains. Design
 rationale lives in [`../rsi-loop-design.md`](../rsi-loop-design.md); distilled
 lessons live in [`skill-cards/`](skill-cards/README.md). This is the narrative
@@ -168,7 +168,43 @@ Operational finding: the first run-3 orchestrator process was killed by a
 background-process lifetime limit mid-run and had to be restarted detached —
 the orchestrator needs resume/detached operation.
 
-## 9. Score arc
+## 9. Second target: infer accuracy (run 4, PR #7, merged `2afef7f`)
+
+The same loop applied to `@mockdata/inputs` schema inference, with a
+round-trip grader (`scripts/rsi/infer-grader.mjs`): original schema → scaled
+seeded sample → `inferFromSamples` → score inferred vs original across
+structure, types, constraints, relationships, regeneration, robustness.
+Baseline **89.0** (identical across two runs). Worst: relationships 80.1
+(SDTM 18.9 — `USUBJID`-style FKs missed, singularization bug `cases→cas`),
+constraints 81.1 (patterns, numeric enums, enumWeights, `within`, caps never
+recovered), regeneration 82.4 (spurious `unique` broke regeneration on
+2/12 schemas).
+
+Four nodes, margin +2.0, median-of-3 finalists, held-out for all finalists:
+
+| Node | Public Δ | Held-out Δ |
+|---|---:|---:|
+| a-fk-detection | +4.9 | +3.9 |
+| b-enum-weights | +0.9 | +1.9 |
+| c-pattern-infer | +2.2 | +2.1 |
+| d-unique-within-caps | +3.2 | +2.8 |
+
+Verdict **PROMOTE a-fk-detection**; automatic combine conflicted again (all
+nodes rewrite `sample.ts`), disclosed manual all-four assembly scored
+**98.4 public (+9.4) / 98.5 held-out (+9.5)**, 0 gates, tests 254 passed.
+Precision guards were the recurring theme: ambiguous FK parents claim
+neither ref, chi-square separates sparse code enums from small-range
+columns, pattern inference needs distinct-vs-space and word-likeness guards,
+all-distinct is not proof of unique. Known remaining leaks: false
+`maxPerParent` on balanced uniform fan-out, false `within` on uniform
+unbounded lags. Four skill cards memorized from this run.
+
+The loop generalized: same grader-first setup, orchestrator (extended with
+`graderScript`/`buildCommands`), promotion rules, and human merge gate —
+only the grader and hypotheses were new. Fresh surface, more headroom,
+largest single gain of any run.
+
+## 10. Score arc
 
 | Point | Public total | Held-out | Perf (100k rows) | Core tests |
 |---|---:|---:|---:|---:|
@@ -176,11 +212,12 @@ the orchestrator needs resume/detached operation.
 | Phase 1 merged | 97.0 | 96.2* | ~0.53 s | 83 |
 | Run 2 baseline | 97.1 | 96.3 | — | 83 |
 | Run 3 assembly merged | 98.5 | 96.9† | ~0.35 s | 121 |
+| Infer baseline → run 4 merged | 89.0 → 98.4 | 89.0 → 98.5 | — | 254 |
 
 \* Phase 1 winner held-out. † Median-of-3 coordinator grading; single
 re-grades vary with perf noise (97.1 held-out single grade pre-PR).
 
-## 10. Findings, distilled
+## 11. Findings, distilled
 
 1. **The grader is the product.** Every gain and every honest NO PROMOTION
    came from a frozen, deterministic score program with held-out cases.
@@ -214,7 +251,7 @@ re-grades vary with perf noise (97.1 held-out single grade pre-PR).
    skill-card approval, below-margin override with disclosure. The loop
    proposes with evidence; the owner disposes.
 
-## 11. What remains
+## 12. What remains
 
 - Orchestrator: resume/detached operation, parallel workers with sequential
   grading, conflict-aware combine, USD budget enforcement, sandbox isolation
@@ -223,16 +260,15 @@ re-grades vary with perf noise (97.1 held-out single grade pre-PR).
   held-out set, perf measurement hardening.
 - Designer/Reviewer/Memorize as automated steps (currently coordinator
   roles around the run); meta search after more journal data.
-- Second loop target: `infer` accuracy (DB/OpenAPI/CSV → schema fidelity,
-  also deterministically gradable), then ExploreMap extraction with a
-  labeled held-out set.
+- Third loop target: ExploreMap extraction with a labeled held-out set.
 
-## 12. How to run it
+## 13. How to run it
 
 ```bash
 npm install
 npx tsc -p packages/core
-npm run rsi:grade                                    # grade current tree
+npm run rsi:grade                                    # grade generate
+npm run rsi:grade-infer                              # grade infer
 node scripts/rsi/orchestrator.mjs --config scripts/rsi/task.example.yaml --dry-run
 node scripts/rsi/orchestrator.mjs --config <task.yaml>   # real run
 ```
