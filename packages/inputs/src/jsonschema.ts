@@ -1,9 +1,13 @@
 import { compilePattern } from "@mockdata/core";
 import {
+  breakRefCycles,
   DEFAULT_ROWS,
   fakerHint,
   finalize,
+  foreignKeyBase,
   guessParent,
+  nameTokens,
+  singularTokens,
   InferError,
   safeColumnName,
   safeTableName,
@@ -223,6 +227,43 @@ function convertDocument(doc: Json, opts: InferOptions): InferResult {
   }
   if (Object.keys(schema.tables).length === 0) throw new InferError("No object schemas with properties found");
 
+  // Primary keys beyond a bare `id`: person_id on Person, measurement_id on
+  // MeasurementHba1c. A candidate another table name-claims (user_id on
+  // UserProfile, with a User table present) is a foreign key, not a key.
+  const provisionalKeys = new Map<string, KeyInfo>();
+  for (const [tname, t] of Object.entries(schema.tables)) {
+    const pk = Object.entries(t.columns).find(([, c]) => c.primaryKey);
+    provisionalKeys.set(tname, { key: pk ? { column: pk[0], type: pk[1].type } : undefined });
+  }
+  for (const [tname, t] of Object.entries(schema.tables)) {
+    if (Object.values(t.columns).some((c) => c.primaryKey)) continue;
+    const tableTokens = singularTokens(tname);
+    let best: { column: string; score: number } | undefined;
+    let position = 0;
+    for (const [cname, col] of Object.entries(t.columns)) {
+      position++;
+      if (!["integer", "uuid", "string"].includes(col.type) || col.enum || col.ref || col.nullable) continue;
+      const base = foreignKeyBase(cname);
+      const baseTokens = base ? nameTokens(base) : [];
+      let score = 0;
+      if (base && baseTokens.join("_") === tableTokens.join("_")) score = 95;
+      else if (base && baseTokens.length > 0 && tableTokens.some((_, i) => baseTokens.every((tok, j) => tableTokens[i + j] === tok))) score = 60;
+      else if (["pk", "key", "uid", "guid", "uuid", "row_id", "record_id"].includes(cname.toLowerCase())) score = 55;
+      else if (base && position === 1) score = 40;
+      if (score === 0) continue;
+      if (guessParent(cname, col.type, tname, provisionalKeys)) continue;
+      if (!best || score > best.score) best = { column: cname, score };
+    }
+    if (best) {
+      const col = t.columns[best.column]!;
+      col.primaryKey = true;
+      delete col.min;
+      delete col.max;
+      delete col.pattern;
+      delete col.enum;
+    }
+  }
+
   // Faker hints for plain string columns.
   for (const [tname, t] of Object.entries(schema.tables)) {
     for (const [cname, col] of Object.entries(t.columns)) {
@@ -259,5 +300,6 @@ function convertDocument(doc: Json, opts: InferOptions): InferResult {
       }
     }
   }
+  breakRefCycles(schema, warnings);
   return finalize(schema, warnings);
 }
