@@ -178,16 +178,19 @@ export function compilePattern(pattern: string): CompiledPattern {
   const fixed = tokens.every((t) => t.min === t.max);
   const fixedLength = fixed ? tokens.reduce((n, t) => n + t.min, 0) : -1;
 
+  // Fixed patterns expand to one checker per position, so test() is a flat
+  // loop with no token property lookups or inner repeat loop.
+  const posHas: ((code: number) => boolean)[] | undefined = fixed
+    ? tokens.flatMap((t) => new Array<Token["has"]>(t.min).fill(t.has))
+    : undefined;
+
   return {
     test(value: string): boolean {
       const n = value.length;
-      if (fixed) {
+      if (posHas) {
         // The usual case (`[A-Z]{3}-[0-9]{4}`): one pass, nothing allocated.
         if (n !== fixedLength) return false;
-        let p = 0;
-        for (const t of tokens) {
-          for (let k = 0; k < t.min; k++) if (!t.has(value.charCodeAt(p++))) return false;
-        }
+        for (let p = 0; p < n; p++) if (!posHas[p]!(value.charCodeAt(p))) return false;
         return true;
       }
       // reach[p] = some split of the tokens so far consumes exactly the first p characters. One pass per token.
@@ -241,8 +244,13 @@ function drawCount(faker: Faker, next: Next, t: Token): number {
 function drawChars(faker: Faker, next: Next, charset: string, count: number): string {
   if (count === 0) return "";
   if (charset.length === 1) return charset.repeat(count);
-  const max = charset.length - 1;
   let out = "";
+  if (next) {
+    const len = charset.length;
+    for (let k = 0; k < count; k++) out += charset[Math.floor(next() * len)];
+    return out;
+  }
+  const max = charset.length - 1;
   for (let k = 0; k < count; k++) out += charset[randInt(faker, next, 0, max)];
   return out;
 }
@@ -261,6 +269,19 @@ function drawChars(faker: Faker, next: Next, charset: string, count: number): st
 export function compilePatternGenerator(pattern: string): ((faker: Faker, next?: Next) => string) | undefined {
   const tokens = parsePattern(pattern);
   if (tokens.some((t) => t.kind === "class" && t.charset!.length === 0)) return undefined;
+  // The usual shape (`[A-Z]{3}-[0-9]{4}`): classes and unquantified literals
+  // only. Faker's class phase then draws in pattern order, so the value can be
+  // built by direct concatenation — no pieces array to mutate and join per cell.
+  if (tokens.every((t) => t.kind === "class" || (t.kind === "literal" && t.quant === undefined))) {
+    return (faker: Faker, next?: Next): string => {
+      let out = "";
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i]!;
+        out += t.kind === "literal" ? t.literal! : drawChars(faker, next, t.charset!, drawCount(faker, next, t));
+      }
+      return out;
+    };
+  }
   const dots: number[] = [];
   const quantified: number[] = [];
   const classes: number[] = [];
@@ -271,13 +292,15 @@ export function compilePatternGenerator(pattern: string): ((faker: Faker, next?:
     else if (t.kind === "dot") dots.push(idx);
   });
   return (faker: Faker, next?: Next): string => {
-    for (const idx of dots) pieces[idx] = drawChars(faker, next, ALPHANUMERIC, 1);
-    for (const idx of quantified) {
+    for (let i = 0; i < dots.length; i++) pieces[dots[i]!] = drawChars(faker, next, ALPHANUMERIC, 1);
+    for (let i = 0; i < quantified.length; i++) {
+      const idx = quantified[i]!;
       const t = tokens[idx]!;
       const count = drawCount(faker, next, t);
       pieces[idx] = t.kind === "dot" ? drawChars(faker, next, ALPHANUMERIC, count) : t.literal!.repeat(count);
     }
-    for (const idx of classes) {
+    for (let i = 0; i < classes.length; i++) {
+      const idx = classes[i]!;
       const t = tokens[idx]!;
       pieces[idx] = drawChars(faker, next, t.charset!, drawCount(faker, next, t));
     }

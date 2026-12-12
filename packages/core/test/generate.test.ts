@@ -109,6 +109,83 @@ describe("cardinality", () => {
     expect(new Set(ids).size).toBe(5);
   });
 
+  // Balanced uniform fan-out: counts per parent (zeros included), sorted.
+  const fanout = (rows: { user_id?: unknown }[], parents: number): number[] => {
+    const counts = new Array<number>(parents).fill(0);
+    for (const row of rows) if (row.user_id !== null && row.user_id !== undefined) counts[(row.user_id as number) - 1]!++;
+    return counts.sort((a, b) => a - b);
+  };
+
+  it("uniform foreign keys give every parent floor/ceil children, deterministically", () => {
+    // 23 children over 10 parents: three parents get 3, the rest 2 — iid picks
+    // would routinely leave a parent at 0 and another at 5+.
+    expect(fanout(generate(rel({ distribution: "uniform" }, 10, 23)).profiles!, 10)).toEqual([2, 2, 2, 2, 2, 2, 2, 3, 3, 3]);
+    // Fewer children than parents: distinct parents, the rest at zero.
+    expect(fanout(generate(rel({}, 10, 7)).profiles!, 10)).toEqual([0, 0, 0, 1, 1, 1, 1, 1, 1, 1]);
+    // Same seed, same assignment; the order is shuffled, not round-robin.
+    const a = generate(rel({}, 10, 23)).profiles!.map((p) => p.user_id);
+    expect(generate(rel({}, 10, 23)).profiles!.map((p) => p.user_id)).toEqual(a);
+    expect(a).not.toEqual([...a].sort((x, y) => (x as number) - (y as number)));
+  });
+
+  it("balanced fan-out respects maxPerParent and unique caps, spilling to null only at capacity", () => {
+    expect(fanout(generate(rel({ maxPerParent: 3 }, 5, 13)).profiles!, 5)).toEqual([2, 2, 3, 3, 3]);
+    const capped = generate(rel({ maxPerParent: 2, nullable: true, nullRate: 0 }, 5, 11)).profiles!;
+    expect(fanout(capped, 5)).toEqual([2, 2, 2, 2, 2]);
+    expect(capped.filter((p) => p.user_id === null)).toHaveLength(1);
+    expect(fanout(generate(rel({ unique: true }, 10, 6)).profiles!, 10)).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 1, 1]);
+    // A nullable unique key gets exact nulls too, and stays one-to-one.
+    const nullableUnique = generate(rel({ unique: true, nullable: true, nullRate: 0.5 }, 5, 10)).profiles!;
+    expect(nullableUnique.filter((p) => p.user_id === null)).toHaveLength(5);
+    expect(fanout(nullableUnique, 5)).toEqual([1, 1, 1, 1, 1]);
+  });
+
+  it("balanced fan-out applies to the non-null rows of a nullable foreign key", () => {
+    const rows = generate(rel({ nullable: true, nullRate: 0.2 }, 10, 100)).profiles!;
+    expect(rows.filter((p) => p.user_id === null)).toHaveLength(20); // exact null count, as before
+    expect(fanout(rows, 10)).toEqual(new Array<number>(10).fill(8)); // 80 non-null over 10 parents
+  });
+
+  it("balanced fan-out builds on the minPerParent prefix", () => {
+    // Prefix gives every parent 2; the 15 discretionary rows add 3 or 4 each.
+    expect(fanout(generate(rel({ minPerParent: 2 }, 4, 23)).profiles!, 4)).toEqual([5, 6, 6, 6]);
+    // Minimum equal to the cap: no discretionary row can be placed.
+    const rows = generate(rel({ minPerParent: 2, maxPerParent: 2, nullable: true, nullRate: 0 }, 4, 10)).profiles!;
+    expect(fanout(rows, 4)).toEqual([2, 2, 2, 2]);
+    expect(rows.filter((p) => p.user_id === null)).toHaveLength(2);
+    // Nullable discretionary rows past the prefix: exact nulls, balanced rest.
+    const nullable = generate(rel({ minPerParent: 1, nullable: true, nullRate: 0.5 }, 4, 12)).profiles!;
+    expect(nullable.filter((p) => p.user_id === null)).toHaveLength(4); // half of the 8 discretionary rows
+    expect(fanout(nullable, 4)).toEqual([2, 2, 2, 2]); // 1 required + 1 discretionary each
+  });
+
+  it("a primary-key foreign key is a permutation of the parents", () => {
+    const schema = {
+      seed: 3,
+      tables: {
+        users: { rows: 10, columns: { id: { type: "integer", primaryKey: true } } },
+        profiles: { rows: 10, columns: { user_id: { type: "integer", primaryKey: true, ref: "users.id" } } },
+      },
+    };
+    expect(new Set(generate(schema).profiles!.map((p) => p.user_id))).toEqual(new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+  });
+
+  it("deferred cycle foreign keys are balanced too", () => {
+    const data = generate({
+      seed: 5,
+      tables: {
+        teams: { rows: 4, columns: { id: { type: "integer", primaryKey: true }, lead_id: { type: "integer", ref: "members.id", nullable: true, nullRate: 0 } } },
+        members: { rows: 10, columns: { id: { type: "integer", primaryKey: true }, team_id: { type: "integer", ref: "teams.id" } } },
+      },
+    });
+    // lead_id is deferred to break the cycle: 4 leads over 10 members, all distinct.
+    expect(new Set(data.teams!.map((t) => t.lead_id)).size).toBe(4);
+    // And the ordinary direction is floor/ceil: 10 members over 4 teams.
+    const counts = new Array<number>(4).fill(0);
+    for (const m of data.members!) counts[(m.team_id as number) - 1]!++;
+    expect(counts.sort((a, b) => a - b)).toEqual([2, 2, 3, 3]);
+  });
+
   it("maxPerParent caps children even under heavy zipf skew", () => {
     const counts = new Map<unknown, number>();
     for (const p of generate(rel({ maxPerParent: 3, distribution: "zipf" }, 5, 12)).profiles!) {
@@ -473,6 +550,142 @@ describe("within (bounded gap after another date)", () => {
     expect(() => parseSchema(col({ type: "date", within: 5 }))).toThrow(/within.*after/);
     expect(() => parseSchema(col({ type: "integer", after: "d", within: 5 }))).toThrow(SchemaError);
     expect(() => parseSchema(col({ type: "date", after: "d", within: 0 }))).toThrow();
+  });
+});
+
+describe("stratified after/within lags", () => {
+  const DAY = 86_400_000;
+  const lagDays = (rows: Record<string, unknown>[], from = "start", to = "end") =>
+    rows.map((r) => (Date.parse(String(r[to])) - Date.parse(String(r[from]))) / DAY);
+  const fixedStart = (rows: number, end: object, start: object = { type: "date", min: "2024-01-01", max: "2024-01-01" }) => ({
+    seed: 3,
+    tables: { stays: { rows, columns: { id: { type: "integer", primaryKey: true }, start, end } } },
+  });
+
+  it("gives every lag in a short within-window equal mass, endpoint day included", () => {
+    // 800 rows over lags 0..7: stratification deals each lag exactly 100
+    // rows. The old uniform-millisecond draw gave lag 7 (the endpoint day)
+    // essentially zero mass, since only one instant lands on it.
+    const lags = lagDays(generate(fixedStart(800, { type: "date", after: "start", within: 7 })).stays!);
+    const counts = new Map<number, number>();
+    for (const lag of lags) counts.set(lag, (counts.get(lag) ?? 0) + 1);
+    expect([...counts.entries()].sort((a, b) => a[0] - b[0])).toEqual([
+      [0, 100],
+      [1, 100],
+      [2, 100],
+      [3, 100],
+      [4, 100],
+      [5, 100],
+      [6, 100],
+      [7, 100],
+    ]);
+  });
+
+  it("spreads lags across the whole window on a small table, all distinct", () => {
+    const lags = lagDays(generate(fixedStart(10, { type: "date", after: "start", within: 30 })).stays!);
+    expect(new Set(lags).size).toBe(10);
+    expect(Math.min(...lags)).toBeLessThanOrEqual(3); // bottom stratum of the window
+    expect(Math.max(...lags)).toBeGreaterThanOrEqual(27); // top stratum, near the endpoint
+    for (const lag of lags) {
+      expect(lag).toBeGreaterThanOrEqual(0);
+      expect(lag).toBeLessThanOrEqual(30);
+    }
+  });
+
+  it("keeps the within invariant when the source varies and a max clips the window", () => {
+    const input = {
+      seed: 5,
+      tables: {
+        stays: {
+          rows: 500,
+          columns: {
+            id: { type: "integer", primaryKey: true },
+            start: { type: "date", min: "2024-01-01", max: "2024-02-01" },
+            end: { type: "date", after: "start", within: 14, max: "2024-02-10" },
+          },
+        },
+      },
+    };
+    const rows = generate(input).stays!;
+    for (const lag of lagDays(rows)) {
+      expect(lag).toBeGreaterThanOrEqual(0);
+      expect(lag).toBeLessThanOrEqual(14);
+    }
+    for (const r of rows) expect(String(r.end) <= "2024-02-10").toBe(true);
+    // The clipped endpoint day itself is reachable, not just approached.
+    expect(rows.some((r) => r.end === "2024-02-10")).toBe(true);
+  });
+
+  it("stratifies nullable after columns over their non-null rows only", () => {
+    const rows = generate(fixedStart(400, { type: "date", after: "start", within: 7, nullable: true, nullRate: 0.25 })).stays!;
+    expect(rows.filter((r) => r.end === null)).toHaveLength(100);
+    const lags = lagDays(rows.filter((r) => r.end !== null));
+    const counts = new Map<number, number>();
+    for (const lag of lags) counts.set(lag, (counts.get(lag) ?? 0) + 1);
+    // 300 non-null rows over 8 lags: every lag, endpoint included, is well
+    // represented instead of the nulls eating whole strata at random.
+    expect([...counts.keys()].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    for (const count of counts.values()) expect(count).toBeGreaterThanOrEqual(30);
+  });
+
+  it("falls back cleanly when the after source itself is null", () => {
+    const input = {
+      seed: 5,
+      tables: {
+        stays: {
+          rows: 200,
+          columns: {
+            id: { type: "integer", primaryKey: true },
+            start: { type: "date", min: "2024-01-01", max: "2024-06-01", nullable: true, nullRate: 0.5 },
+            end: { type: "date", after: "start", within: 7 },
+          },
+        },
+      },
+    };
+    const rows = generate(input).stays!;
+    expect(rows.every((r) => typeof r.end === "string")).toBe(true);
+    for (const r of rows) {
+      if (r.start === null) continue;
+      const lag = (Date.parse(String(r.end)) - Date.parse(String(r.start))) / DAY;
+      expect(lag).toBeGreaterThanOrEqual(0);
+      expect(lag).toBeLessThanOrEqual(7);
+    }
+  });
+
+  it("stratifies datetime lags continuously, keeping time-of-day spread", () => {
+    const rows = generate(
+      fixedStart(
+        400,
+        { type: "datetime", after: "start", within: 7 },
+        { type: "datetime", min: "2024-01-01T00:00:00.000Z", max: "2024-01-01T00:00:00.000Z" },
+      ),
+    ).stays!;
+    const lags = rows.map((r) => Date.parse(String(r.end)) - Date.parse(String(r.start)));
+    for (const lag of lags) {
+      expect(lag).toBeGreaterThanOrEqual(0);
+      expect(lag).toBeLessThanOrEqual(7 * DAY);
+    }
+    expect(Math.min(...lags)).toBeLessThan(DAY);
+    expect(Math.max(...lags)).toBeGreaterThan(6 * DAY);
+    // Not collapsed onto whole days: times of day vary.
+    expect(new Set(rows.map((r) => String(r.end).slice(11))).size).toBeGreaterThan(100);
+  });
+
+  it("is deterministic per seed, with seed changing assignment but not lag counts", () => {
+    const input = fixedStart(800, { type: "date", after: "start", within: 7 });
+    expect(generate(input)).toEqual(generate(input));
+    const other = lagDays(generate(input, { seed: 4 }).stays!);
+    expect(other).not.toEqual(lagDays(generate(input).stays!));
+    expect(new Set(other).size).toBe(8);
+  });
+
+  it("keeps unique after columns unique with reachable lags", () => {
+    const lags = lagDays(generate(fixedStart(20, { type: "date", after: "start", within: 30, unique: true })).stays!);
+    expect(new Set(lags).size).toBe(20);
+    for (const lag of lags) {
+      expect(lag).toBeGreaterThanOrEqual(0);
+      expect(lag).toBeLessThanOrEqual(30);
+    }
   });
 });
 
