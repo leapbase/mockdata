@@ -253,9 +253,13 @@ re-grades vary with perf noise (97.1 held-out single grade pre-PR).
 
 ## 12. What remains
 
-- Orchestrator: resume/detached operation, parallel workers with sequential
-  grading, conflict-aware combine, USD budget enforcement, sandbox isolation
-  for held-out (currently withheld by instruction/env omission only).
+- Orchestrator: resume, parallel workers with sequential grading, and
+  conflict-aware combine landed 2026-12-13 (`--resume` from journal +
+  config snapshot, interrupted nodes discarded and re-run,
+  `workerParallelism` cap 4, combine orderings + coordinator-assembly
+  handoff; skill card `workflow/orchestrator-hardening.md`). Remaining:
+  USD budget enforcement, sandbox isolation for held-out (currently
+  withheld by instruction/env omission only).
 - Grader v2: tie-averaged Spearman, diversity median, broader/rotated
   held-out set, perf measurement hardening.
 - Designer/Reviewer/Memorize as automated steps (currently coordinator
@@ -271,6 +275,7 @@ npm run rsi:grade                                    # grade generate
 npm run rsi:grade-infer                              # grade infer
 node scripts/rsi/orchestrator.mjs --config scripts/rsi/task.example.yaml --dry-run
 node scripts/rsi/orchestrator.mjs --config <task.yaml>   # real run
+node scripts/rsi/orchestrator.mjs --resume --work-root <workRoot>  # continue a killed run
 ```
 
 Held-out schemas live outside the repo; pass `--heldout <dir>` to the grader

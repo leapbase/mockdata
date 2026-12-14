@@ -73,11 +73,29 @@ wallClockMinutes, usdCap}` (usdCap is recorded only — generic worker spend
 cannot be enforced), `promotionMargin` (default 2.0), `regressionBar`
 (default 1.0; `performanceRegressionBar` default 5.0 because perf is
 load-sensitive — identical code swung >3 points in e2e testing), `combineTop` (absent/`null` = all eligible nodes, `0`/`1` = off, `N>=2` =
-cap), `finalistRepeats` (default 3; finalists + baseline graded that many
-times in total, round-robin, ranked/verdicted by median public and held-out
-totals; any repeat gate failure excludes), `allowedPaths`, `heldoutDir`
-(external only),
-`workRoot` (default `~/mockdata-rsi-runs/<runId>`), `graderArgs`.
+cap), `combineAttempts` (default 4 cherry-pick orderings tried before
+combine gives up with a coordinator-assembly handoff), `finalistRepeats`
+(default 3; finalists + baseline graded that many times in total,
+round-robin, ranked/verdicted by median public and held-out totals; any
+repeat gate failure excludes), `workerParallelism` (default 1, capped 4;
+workers overlap, grading never does), `allowedPaths`, `heldoutDir`
+(external only), `workRoot` (default `~/mockdata-rsi-runs/<runId>`),
+`graderArgs`.
+
+Resume: if a run is killed (coordinator lifetime limit, crash, Ctrl-C),
+continue it with
+`node scripts/rsi/orchestrator.mjs --resume --work-root <workRoot>`
+(`--run-id` or `--config` can locate the workRoot instead). State is
+reconstructed from `journal.jsonl` + `config.snapshot.json` in the
+workRoot; the snapshot's settings and baseSha are authoritative, so the
+original config path is not needed. Completed baseline/nodes/grades/
+repeats/held-out rounds are never redone. A node killed mid-worker
+(`node_start` without `node_finish`) is journaled `node_interrupted`, its
+partial worktree/branch is discarded, and the worker re-runs fresh —
+partial commits are never treated as complete. The wall-clock budget
+restarts on resume. Starting a fresh run over an existing journal is
+refused; resuming a finished run is a no-op. Run long runs detached
+(nohup/setsid).
 
 Worker commands are arbitrary shell commands (Claude Code headless, another
 agent CLI, or a plain script — see the example config for both). Placeholders
@@ -91,8 +109,12 @@ workers are killed (whole process group) on timeout.
 Safety: the orchestrator never pushes or merges, refuses a workRoot or
 held-out dir inside the repo, refuses a dirty base checkout
 (`--allow-dirty` exists for orchestrator development), flags allowed-path
-violations and excludes those nodes from selection, and reports combine
-cherry-pick conflicts instead of forcing them. Promotion verdict requires
+violations and excludes those nodes from selection, and never forces a
+combine: it tries up to `combineAttempts` cherry-pick orderings (score
+desc/asc, config order, smallest diff first), resets the combine worktree
+clean between attempts, and on total conflict writes a
+coordinator-assembly handoff (node branches/commits, conflicted files per
+attempt, suggested order) into the journal and report. Promotion verdict requires
 ≥ margin on median public grading and median held-out grading (when
 configured), zero gate failures across repeats, and no median category
 regression beyond the bar. A promoted
@@ -100,9 +122,11 @@ candidate is a local branch `rsi/<runId>-<node>` (or `-combine`) for human
 PR review.
 
 Known limits: no sandbox isolation yet (held-out is withheld by env
-omission, not by filesystem permissions), no resume, USD budget not
-enforced, Designer/Reviewer/Memorize roles are still human/coordinator
-steps around the run.
+omission, not by filesystem permissions), USD budget not enforced,
+Designer/Reviewer/Memorize roles are still human/coordinator steps around
+the run. Resume, parallel workers with sequential grading, and
+conflict-aware combine landed 2026-12-13 (skill card:
+`docs/rsi/skill-cards/workflow/orchestrator-hardening.md`).
 
 ## Infer loop (second target)
 
