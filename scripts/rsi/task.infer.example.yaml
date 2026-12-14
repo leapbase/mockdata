@@ -2,6 +2,7 @@
 # Copy outside the repo, edit, run:
 #   node scripts/rsi/orchestrator.mjs --config ~/rsi-infer-task.yaml --dry-run
 #   node scripts/rsi/orchestrator.mjs --config ~/rsi-infer-task.yaml
+# Killed mid-run? Resume without the config: --resume --work-root <workRoot>
 # Design/baseline: docs/rsi/infer-loop-design.md. The orchestrator never
 # pushes or merges; promotion = a branch a human reviews into a PR.
 
@@ -12,6 +13,8 @@ baseRef: develop
 promotionMargin: 2.0
 regressionBar: 1.0
 combineTop: null                 # all eligible nodes
+workerParallelism: 1             # workers may overlap (cap 4); grading is ALWAYS sequential
+combineAttempts: 4               # cherry-pick orderings tried before combine hands off to coordinator
 finalistRepeats: 3               # median totals (infer grader is deterministic)
 graderScript: scripts/rsi/infer-grader.mjs
 buildCommands:

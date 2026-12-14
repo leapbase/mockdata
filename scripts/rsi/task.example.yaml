@@ -2,6 +2,7 @@
 # Copy outside the repo, edit, run:
 #   node scripts/rsi/orchestrator.mjs --config ~/rsi-task.yaml --dry-run
 #   node scripts/rsi/orchestrator.mjs --config ~/rsi-task.yaml
+# Killed mid-run? Resume without the config: --resume --work-root <workRoot>
 #
 # This mirrors the Phase 1 setup (4 dissimilar nodes, distribution + perf).
 # The orchestrator never pushes or merges; promotion = a branch a human
@@ -16,6 +17,8 @@ promotionMargin: 2.0             # total points vs same-run baseline, public and
 regressionBar: 1.0               # max allowed per-category drop vs baseline
 # performanceRegressionBar: 5.0  # wider: perf is load-sensitive, identical code can swing >3 points
 combineTop: null                 # null/absent = combine ALL eligible nodes; 0/1 = off; N>=2 = cap at top N
+workerParallelism: 1             # workers may overlap (cap 4); grading is ALWAYS sequential
+combineAttempts: 4               # cherry-pick orderings tried before combine hands off to coordinator
 finalistRepeats: 3               # finalists + baseline graded this many times, ranked by MEDIAN total (perf is noisy)
 allowedPaths:
   - "packages/core/src/**"
