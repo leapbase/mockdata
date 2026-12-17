@@ -1,0 +1,1 @@
+{"name":"clinical-ai-eval","private":true,"type":"module","scripts":{"test":"node --test test/harness.test.mjs","run":"node src/run.mjs --count 200 --seed 42"},"engines":{"node":">=18"}}
