@@ -7,7 +7,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run && node --test examples/clinical-ai-eval/test/harness.test.mjs",
     "ui": "node packages/server/dist/bin.js",
     "dev": "node scripts/dev.mjs",
     "typecheck": "npm run build",
