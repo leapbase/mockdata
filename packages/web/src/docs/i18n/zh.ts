@@ -135,6 +135,7 @@ const dictionary: Dictionary = {
   "Trial data laid out like CDISC SDTM plus an ADaM-style ADSL, dated from each subject's first dose": "按 CDISC SDTM 组织的试验数据，外加 ADaM 风格的 ADSL，日期从每位受试者的首次给药开始计算",
   "Post-marketing drug safety reports with date chains and reports concentrated on a few products": "上市后药物安全报告，带有日期链，且报告集中在少数产品上",
   "GMP batches, material lots, QC results, stability studies, deviations with CAPAs, calibration": "GMP 批次、物料批号、QC 结果、稳定性研究、带 CAPA 的偏差、校准",
+  "A food and environmental testing lab: order to report date chains, two orders per client, stage tables that leave some work pending": "食品与环境检测实验室：从委托单到报告的日期链、每个客户两张委托单，以及按阶段划分、留有待办工作的表",
   "Serialized track and trace from manufacturer to dispensing, plus suspect-product investigations": "从生产商到配药的序列化追溯，以及可疑产品调查",
   "The clinical schemas are synthetic: names, identifiers and codes are illustrative, never real patients.": "临床类 Schema 都是合成的：姓名、标识符和编码仅作示意，绝非真实患者。",
   "Inputs to infer from": "用于推断的输入",

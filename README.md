@@ -99,6 +99,7 @@ Everything in [`examples/`](examples) works as written (a test runs each one):
 | `pharmacovigilance.yaml` | Post-marketing drug safety reports (E2B-style cases): first drug -> onset -> receipt -> follow-up date chains, caps per case, reports concentrated on a few products |
 | `manufacturing-quality.yaml` | GMP manufacturing and quality: batches and their material lots, per-test QC results, stability studies, deviations with CAPAs (some still open), equipment calibration |
 | `supply-chain.yaml` | Serialized track and trace: a pack moves manufacturer -> wholesaler -> pharmacy -> dispensing as one-to-one stages whose dates follow each other, plus suspect-product investigations |
+| `lab-food-environmental.yaml` | A food and environmental testing lab (LIMS): order -> collection -> receipt -> result -> review -> report dates, each within a day or two of the last, exactly two orders per client, and one-to-one stage tables that leave some work pending |
 | `samples/customers.csv`, `samples/orders.csv` | Sample rows (fake data) to try inferring a schema from |
 | `petstore-openapi.yaml` | An OpenAPI document to infer a schema from |
 | `make-sample-db.mjs` | Builds a small SQLite database (`node examples/make-sample-db.mjs`) to infer from |

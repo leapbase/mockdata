@@ -38,6 +38,8 @@ describe("describeSchema", () => {
     expect(columnRules({ type: "string", unique: true, pattern: "[A-Z]{3}" })).toEqual(["unique", "matches [A-Z]{3}"]);
     expect(columnRules({ type: "integer", enum: [1, 2, 3, 4, 5, 6, 7] })).toEqual(["one of 1, 2, 3, 4, 5, 6, … (7 in all)"]);
     expect(columnRules({ type: "float", min: 1 })).toEqual(["from 1"]);
+    expect(columnRules({ type: "integer", ref: "a.id", minPerParent: 2, maxPerParent: 2 })).toEqual(["links to a.id", "exactly 2 per parent"]);
+    expect(columnRules({ type: "date", after: "x", within: 1 })).toEqual(["after x, within 1 day"]);
   });
 });
 

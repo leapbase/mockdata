@@ -135,6 +135,7 @@ const dictionary: Dictionary = {
   "Trial data laid out like CDISC SDTM plus an ADaM-style ADSL, dated from each subject's first dose": "Datos de ensayo organizados como CDISC SDTM más un ADSL al estilo ADaM, fechados desde la primera dosis de cada sujeto",
   "Post-marketing drug safety reports with date chains and reports concentrated on a few products": "Notificaciones de seguridad de fármacos poscomercialización con cadenas de fechas y notificaciones concentradas en pocos productos",
   "GMP batches, material lots, QC results, stability studies, deviations with CAPAs, calibration": "Lotes GMP, lotes de materiales, resultados de control de calidad, estudios de estabilidad, desviaciones con CAPA, calibración",
+  "A food and environmental testing lab: order to report date chains, two orders per client, stage tables that leave some work pending": "Un laboratorio de análisis de alimentos y medio ambiente: cadenas de fechas del pedido al informe, dos pedidos por cliente y tablas por etapa que dejan trabajo pendiente",
   "Serialized track and trace from manufacturer to dispensing, plus suspect-product investigations": "Trazabilidad serializada del fabricante a la dispensación, más investigaciones de productos sospechosos",
   "The clinical schemas are synthetic: names, identifiers and codes are illustrative, never real patients.": "Los esquemas clínicos son sintéticos: nombres, identificadores y códigos son ilustrativos, nunca de pacientes reales.",
   "Inputs to infer from": "Entradas para inferir",
