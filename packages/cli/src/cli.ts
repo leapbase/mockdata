@@ -1,5 +1,5 @@
-import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
-import { extname, join } from "node:path";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseYamlLinear } from "./yaml.js";
 import { parseSchema, planGeneration, type Dataset, type Row } from "@mockdata/core";
@@ -8,11 +8,14 @@ import { assertRowBudget } from "./confined.js";
 import { loadEnv } from "./env.js";
 import { runInfer } from "./infer.js";
 import { runSeed } from "./seed/command.js";
+import { runDescribe } from "./describe.js";
+import { zip } from "./zip.js";
 
 export { loadEnv };
 export { toYaml } from "./infer.js";
 export * from "./confined.js";
 export * from "./network.js";
+export { zip } from "./zip.js";
 
 export interface IO {
   out: (s: string) => void;
@@ -28,13 +31,17 @@ const HELP = `mockdata - synthetic data generator
 Usage:
   mockdata generate <schema.(yaml|yml|json)> [options]
   mockdata validate <schema.(yaml|yml|json)>
+  mockdata describe <schema> [--rows n] [--json]
+                                           tables, column rules in plain words and sample rows
+                                           (run "mockdata describe --help")
   mockdata infer <source> [options]        build a schema from a database, OpenAPI/JSON Schema, or sample data
                                            (run "mockdata infer --help")
   mockdata seed <schema> --target <env:NAME|sqlite:path|file.db> [--apply]
                                            (run "mockdata seed --help")
 
 generate options:
-  -o, --out <dir>       write one file per table into <dir> (default: print JSON to stdout)
+  -o, --out <dir>       write one file per table into <dir> (default: print JSON to stdout);
+                        a path ending in .zip writes those files into one zip archive instead
   -f, --format <fmt>    json | ndjson | csv (default: json)
   -s, --seed <n>        override the schema seed
   -h, --help            show this help
@@ -117,6 +124,11 @@ function writeTableFile(dest: string, rows: Row[], columns: string[], format: Fo
   }
 }
 
+/** A generated dataset as a zip archive: one `<table>.<format>` file per table, columns in schema order. */
+export function datasetZip(tables: Record<string, { columns: Record<string, unknown> }>, data: Dataset, format: Format): Buffer {
+  return zip(Object.entries(data).map(([table, rows]) => ({ name: `${table}.${format}`, data: serialize(rows, Object.keys(tables[table]!.columns), format) })));
+}
+
 function describeUsage(r: LlmReport): string {
   const cols = Object.entries(r.columns).map(([c, n]) => `${c} (${n} rows)`).join(", ");
   return `llm: ${r.calls} call${r.calls === 1 ? "" : "s"}, ${r.inputTokens} input / ${r.outputTokens} output tokens; filled ${cols}\n`;
@@ -131,6 +143,7 @@ export async function run(argv: string[], io: IO): Promise<number> {
   }
   if (command === "infer") return runInfer(rest, io);
   if (command === "seed") return runSeed(rest, io);
+  if (command === "describe") return runDescribe(rest, io);
   if (command !== "generate" && command !== "validate") {
     io.err(`Unknown command "${command}"\n\n${HELP}`);
     return 1;
@@ -205,6 +218,13 @@ export async function run(argv: string[], io: IO): Promise<number> {
       return 0;
     }
 
+    if (extname(values.out).toLowerCase() === ".zip") {
+      // The same files as a folder, in one archive (what the web UI's Download zip gives).
+      mkdirSync(dirname(values.out), { recursive: true });
+      writeFileSync(values.out, datasetZip(schema.tables, data, format));
+      io.err(`wrote ${values.out} (${Object.keys(data).length} files, ${Object.values(data).reduce((n, r) => n + r.length, 0)} rows)\n`);
+      return 0;
+    }
     mkdirSync(values.out, { recursive: true });
     for (const [table, rows] of Object.entries(data)) {
       const columns = Object.keys(schema.tables[table]!.columns);

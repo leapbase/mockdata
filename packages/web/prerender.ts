@@ -15,8 +15,8 @@ export interface PrerenderEntry {
   /** Public origin, such as https://example.com: each page gets a canonical link and its own og:url. */
   origin?: string;
   pages(): PublicPage[] | Promise<PublicPage[]>;
-  /** Extra files for the build root, by plain file name (such as a sitemap), made from the pages just written. */
-  files?(pages: PublicPage[]): Record<string, string> | Promise<Record<string, string>>;
+  /** Extra files for the build root, by plain file name (such as a sitemap or a sample download), made from the pages just written. */
+  files?(pages: PublicPage[]): Record<string, string | Uint8Array> | Promise<Record<string, string | Uint8Array>>;
 }
 
 export function prerender({ entry }: { entry: string }): Plugin {
