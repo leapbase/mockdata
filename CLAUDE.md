@@ -118,5 +118,6 @@ Measured with the private mockdata-cloud load test (one machine, 20,000 rows x 6
 
 ## Conventions
 
+- This repo holds only mockdata core code that the open build itself uses. Anything only mockdata.com uses (its pages, landing HTML, sitemap, llms.txt, origin, structured data) goes in mockdata-cloud, even when written generically; give the open side a generic hook instead.
 - Do not add a Co-Authored-By AI trailer to commit messages.
 - Git config per README: `pull.rebase false`, `push.autoSetupRemote true`. `.remember/` is local session memory, not project code.
