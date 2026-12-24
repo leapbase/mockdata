@@ -39,6 +39,17 @@ describe("cli", () => {
     expect(json.samples[1].rows).toEqual(generated.orders.slice(0, 2));
   });
 
+  it("never prints a schema's control characters to the terminal as escape sequences", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mockdata-describe-"));
+    const file = join(dir, "evil.json");
+    writeFileSync(file, JSON.stringify({ tables: { t: { rows: 2, columns: { id: { type: "integer", primaryKey: true }, "c\u001b[2J": { type: "string", enum: ["\u001b]0;pwned\u0007", "x\u202eevil"] } } } } }));
+    const { code, out } = await exec("describe", file, "-n", "2");
+    expect(code).toBe(0);
+    expect(out).not.toMatch(/[\u001b\u0007\u202e]/);
+    expect(out).toContain("c\\u001b[2J");
+    expect(out).toContain("\\u001b]0;pwned\\u0007");
+  });
+
   it("describes model-written columns without calling a model, and checks its options", async () => {
     const llm = await exec("describe", llmExample, "-n", "1");
     expect(llm.code).toBe(0);

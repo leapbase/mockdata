@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { zip } from "../src/zip.js";
+import { run } from "../src/cli.js";
 
 const hasUnzip = spawnSync("unzip", ["-v"]).status === 0;
 
@@ -73,5 +74,16 @@ describe("zip", () => {
   it("accepts a string or a Buffer with the same extracted bytes", () => {
     const data = "x,y\n1,2\n".repeat(20);
     expect(entriesOf(zip([{ name: "s.csv", data }]))).toEqual(entriesOf(zip([{ name: "s.csv", data: Buffer.from(data) }])));
+  });
+
+  it("is what mockdata generate writes for an -o path ending in .zip: the same files as a folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mockdata-zip-cli-"));
+    const shop = join(__dirname, "../../../examples/shop.yaml");
+    const io = { out: () => undefined, err: () => undefined, llm: { env: {} }, cwd: dir };
+    expect(await run(["generate", shop, "-f", "csv", "-o", join(dir, "folder")], io)).toBe(0);
+    expect(await run(["generate", shop, "-f", "csv", "-o", join(dir, "nested", "shop.ZIP")], io)).toBe(0);
+    const entries = entriesOf(readFileSync(join(dir, "nested", "shop.ZIP")));
+    expect(entries.map((e) => e.name)).toEqual(["customers.csv", "orders.csv"]);
+    for (const e of entries) expect(e.data.toString("utf8")).toBe(readFileSync(join(dir, "folder", e.name), "utf8"));
   });
 });

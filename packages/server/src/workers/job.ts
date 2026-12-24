@@ -1,8 +1,7 @@
-import { inferConfined, serialize, toYaml, type InferArgs } from "@mockdata/cli";
+import { inferConfined, serialize, toYaml, zip, type InferArgs } from "@mockdata/cli";
 import { generate, planGeneration, type DataSchemaT, type Dataset } from "@mockdata/core";
 import { generateWithLlm, type GenerateWithLlmOptions, type LlmProgress, type LlmReport } from "@mockdata/llm";
 import { buildPreview, capRowsForPreview, type Preview } from "../preview.js";
-import { zip } from "../zip.js";
 
 /** The row counts the schema asks for, before any preview subsetting. */
 function fullCounts(schema: DataSchemaT): Record<string, number> {

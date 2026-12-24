@@ -24,24 +24,32 @@ Columns a language model writes are left empty: describe never calls a model.
 
 const CELL_MAX = 32;
 
+/**
+ * A schema can come from anyone (a shared library entry), and its names, enum values and generated text go straight to
+ * a terminal: show control characters and bidirectional overrides as visible \uXXXX codes, never as escape sequences.
+ */
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+export const terminalSafe = (s: string): string => s.replace(UNSAFE, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 function cellText(v: unknown, pending: boolean): string {
   if (pending) return "(model)";
   if (v === null || v === undefined) return "null";
-  const s = String(v).replace(/\s+/g, " ");
+  const s = String(v).replace(/[ \t\r\n]+/g, " ");
   return s.length > CELL_MAX ? `${s.slice(0, CELL_MAX - 1)}…` : s;
 }
 
 /** Left-aligned columns separated by two spaces. */
-function grid(rows: string[][]): string {
+function grid(raw: string[][]): string {
+  const rows = raw.map((r) => r.map(terminalSafe));
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
   return rows.map((r) => "  " + r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(widths[i]!))).join("  ").trimEnd()).join("\n") + "\n";
 }
 
 function sampleText(s: TableSample): string {
-  if (s.rows.length === 0) return `${s.table}: no rows\n`;
+  if (s.rows.length === 0) return `${terminalSafe(s.table)}: no rows\n`;
   const header = s.columns;
   const body = s.rows.map((r) => s.columns.map((c) => cellText(r[c], s.pending.includes(c))));
-  return `${s.table}\n${grid([header, ...body])}`;
+  return `${terminalSafe(s.table)}\n${grid([header, ...body])}`;
 }
 
 export async function runDescribe(argv: string[], io: IO): Promise<number> {
@@ -103,7 +111,7 @@ export async function runDescribe(argv: string[], io: IO): Promise<number> {
     }
     let text = "";
     for (const t of tables) {
-      text += `${t.name}: ${t.rows} row${t.rows === 1 ? "" : "s"}\n`;
+      text += `${terminalSafe(t.name)}: ${t.rows} row${t.rows === 1 ? "" : "s"}\n`;
       text += grid(t.columns.map((c) => [c.name, c.type, c.rules.join("; ")]));
       text += "\n";
     }

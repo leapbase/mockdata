@@ -175,6 +175,7 @@ const dictionary: Dictionary = {
   "From the generation panel, download every row as JSON, NDJSON or CSV in a zip, or write the files to a folder. Existing files are kept unless you tick Overwrite.": "Desde el panel de generación, descarga todas las filas como JSON, NDJSON o CSV en un zip, o escribe los archivos en una carpeta. Los archivos existentes se conservan salvo que marques Overwrite.",
   "The mockdata command: generate, validate, describe, infer and seed. Also usable as a library.": "El comando mockdata: generate, validate, describe, infer y seed. También se puede usar como biblioteca.",
   "generate": "generate",
+  "With `-o data.zip` the same files go into one zip archive, as the workspace's Download zip gives them.": "Con `-o data.zip` los mismos archivos van a un único archivo zip, como los da Download zip en el espacio de trabajo.",
   "`csv` and `ndjson` need `--out`. CSV cells that start with `=`, `+`, `-` or `@` get a leading quote so spreadsheets do not run them as formulas. Runs with model-written columns print how many calls and tokens they used.": "`csv` y `ndjson` necesitan `--out`. Las celdas CSV que empiezan por `=`, `+`, `-` o `@` llevan una comilla delante para que las hojas de cálculo no las ejecuten como fórmulas. Las ejecuciones con columnas escritas por un modelo muestran cuántas llamadas y tokens usaron.",
   "validate": "validate",
   "Checks a schema without generating anything.": "Comprueba un esquema sin generar nada.",

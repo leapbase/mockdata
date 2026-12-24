@@ -175,6 +175,7 @@ const dictionary: Dictionary = {
   "From the generation panel, download every row as JSON, NDJSON or CSV in a zip, or write the files to a folder. Existing files are kept unless you tick Overwrite.": "在生成面板中，把所有数据行以 JSON、NDJSON 或 CSV 格式打包成 zip 下载，或写入某个文件夹。除非勾选 Overwrite，否则已存在的文件会保留。",
   "The mockdata command: generate, validate, describe, infer and seed. Also usable as a library.": "mockdata 命令：generate、validate、describe、infer 和 seed。也可以作为库使用。",
   "generate": "generate",
+  "With `-o data.zip` the same files go into one zip archive, as the workspace's Download zip gives them.": "使用 `-o data.zip` 时，同样的文件会放进一个 zip 压缩包，与工作区中 Download zip 下载的内容相同。",
   "`csv` and `ndjson` need `--out`. CSV cells that start with `=`, `+`, `-` or `@` get a leading quote so spreadsheets do not run them as formulas. Runs with model-written columns print how many calls and tokens they used.": "`csv` 和 `ndjson` 需要 `--out`。以 `=`、`+`、`-` 或 `@` 开头的 CSV 单元格会加上前导引号，以免电子表格把它们当作公式执行。包含模型撰写列的运行会输出调用次数和使用的 token 数。",
   "validate": "validate",
   "Checks a schema without generating anything.": "检查 Schema，不生成任何数据。",

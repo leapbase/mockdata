@@ -10,7 +10,7 @@ Open source under AGPL-3.0-or-later (`LICENSE`; `license` field in every `packag
 
 Implemented so far: `packages/core`, `packages/llm`, `packages/inputs`, `packages/cli`, `packages/mcp`, `packages/server`, `packages/web`. Run history and a visual schema builder are not built.
 
-`packages/cli/src/cli.ts` exports async `run(argv, io)`, which resolves to an exit code and never calls `process.exit`, so tests call it directly (`io.llm` injects a fake provider). `bin.ts` is a thin wrapper. Commands: `generate <schema> [-o dir] [-f json|ndjson|csv] [-s seed]`, `validate <schema>`, `describe <schema> [-n rows] [-s seed] [--json]` (`cli/src/describe.ts`: tables, column rules in plain words and the first rows of each table, no model calls) and `infer <source>` (see Input loaders). Without `-o` generate prints JSON to stdout; csv/ndjson need `-o`.
+`packages/cli/src/cli.ts` exports async `run(argv, io)`, which resolves to an exit code and never calls `process.exit`, so tests call it directly (`io.llm` injects a fake provider). `bin.ts` is a thin wrapper. Commands: `generate <schema> [-o dir|file.zip] [-f json|ndjson|csv] [-s seed]` (a `.zip` path writes the per-table files into one archive via `datasetZip`; `zip()` lives in `cli/src/zip.ts` and the server's export imports it from `@mockdata/cli`), `validate <schema>`, `describe <schema> [-n rows] [-s seed] [--json]` (`cli/src/describe.ts`: tables, column rules in plain words and the first rows of each table, no model calls) and `infer <source>` (see Input loaders). Without `-o` generate prints JSON to stdout; csv/ndjson need `-o`.
 
 ## Commands
 

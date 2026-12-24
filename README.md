@@ -26,6 +26,7 @@ npx mockdata --help
 ```
 npx mockdata generate examples/shop.yaml                      # JSON to stdout
 npx mockdata generate examples/shop.yaml -o out -f csv        # one CSV per table
+npx mockdata generate examples/shop.yaml -o shop.zip -f csv   # the same files in one zip
 # CSV cells of text starting with = + - @ get a leading quote so spreadsheets do not run them as formulas
 npx mockdata generate examples/shop.yaml -s 123               # same seed = same data
 npx mockdata validate examples/shop.yaml                      # check a schema without generating

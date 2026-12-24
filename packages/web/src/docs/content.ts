@@ -307,9 +307,11 @@ shipped_at: { type: date, after: placed_at, within: 14 }     # same row, at most
       { id: "generate", title: "generate", blocks: [
         { code: `mockdata generate <schema.(yaml|yml|json)> [options]
 
-  -o, --out <dir>       write one file per table into <dir> (default: print JSON to stdout)
+  -o, --out <dir>       write one file per table into <dir> (default: print JSON to stdout);
+                        a path ending in .zip writes those files into one zip archive
   -f, --format <fmt>    json | ndjson | csv (default: json)
   -s, --seed <n>        override the schema seed` },
+        { p: "With `-o data.zip` the same files go into one zip archive, as the workspace's Download zip gives them." },
         { p: "`csv` and `ndjson` need `--out`. CSV cells that start with `=`, `+`, `-` or `@` get a leading quote so spreadsheets do not run them as formulas. Runs with model-written columns print how many calls and tokens they used." },
       ] },
       { id: "validate", title: "validate", blocks: [
