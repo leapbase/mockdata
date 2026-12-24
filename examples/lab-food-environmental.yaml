@@ -1,0 +1,89 @@
+# A food and environmental testing laboratory (LIMS): clients, sample orders, water and
+# food samples, results, reviews and issued reports. Synthetic data: DEMO- identifiers,
+# demo staff and illustrative method versions, never real clients or validated methods.
+# Shows a bounded date chain per sample (order -> collection -> receipt -> result ->
+# review -> report, each `within` a day or two of the step before), exactly two orders per
+# client (minPerParent + maxPerParent), and one-to-one stage tables that cover fewer rows
+# at each step, so some work is still pending rather than marked by a random status.
+# Separate water and food tables keep method, matrix and unit consistent by construction.
+seed: 17025
+tables:
+  clients:
+    rows: 4
+    columns:
+      id: { type: integer, primaryKey: true }
+      code: { type: string, pattern: 'DEMO-CLIENT-[0-9]{4}', unique: true }
+  sample_orders:
+    rows: 8
+    columns:
+      id: { type: integer, primaryKey: true }
+      client_id: { type: integer, ref: clients.id, minPerParent: 2, maxPerParent: 2 }
+      ordered_at: { type: datetime, min: '2026-01-01T00:00:00Z', max: '2026-01-02T00:00:00Z' }
+  water_samples:
+    rows: 12
+    columns:
+      id: { type: integer, primaryKey: true }
+      order_id: { type: integer, ref: sample_orders.id }
+      barcode: { type: string, pattern: 'DEMO-W-[0-9]{6}', unique: true }
+      matrix: { type: string, enum: [water] }
+      collected_at: { type: datetime, after: order_id.ordered_at, within: 1 }
+      received_at: { type: datetime, after: collected_at, within: 1 }
+  food_samples:
+    rows: 12
+    columns:
+      id: { type: integer, primaryKey: true }
+      order_id: { type: integer, ref: sample_orders.id }
+      barcode: { type: string, pattern: 'DEMO-F-[0-9]{6}', unique: true }
+      matrix: { type: string, enum: [food] }
+      collected_at: { type: datetime, after: order_id.ordered_at, within: 1 }
+      received_at: { type: datetime, after: collected_at, within: 1 }
+  water_results:
+    rows: 8
+    columns:
+      id: { type: integer, primaryKey: true }
+      sample_id: { type: integer, ref: water_samples.id, unique: true }
+      method_version: { type: string, enum: ['demo-water-nitrate@1'] }
+      analyte: { type: string, enum: [nitrate] }
+      value: { type: integer, min: 1, max: 20 }
+      unit: { type: string, enum: [mg/L] }
+      analyst: { type: string, enum: [demo-analyst] }
+      entered_at: { type: datetime, after: sample_id.received_at, within: 2 }
+  food_results:
+    rows: 8
+    columns:
+      id: { type: integer, primaryKey: true }
+      sample_id: { type: integer, ref: food_samples.id, unique: true }
+      method_version: { type: string, enum: ['demo-food-moisture@1'] }
+      analyte: { type: string, enum: [moisture] }
+      value: { type: integer, min: 1, max: 15 }
+      unit: { type: string, enum: [percent] }
+      analyst: { type: string, enum: [demo-analyst] }
+      entered_at: { type: datetime, after: sample_id.received_at, within: 2 }
+  water_reviews:
+    rows: 6
+    columns:
+      id: { type: integer, primaryKey: true }
+      result_id: { type: integer, ref: water_results.id, unique: true }
+      reviewer: { type: string, enum: [demo-reviewer] }
+      reviewed_at: { type: datetime, after: result_id.entered_at, within: 1 }
+  food_reviews:
+    rows: 6
+    columns:
+      id: { type: integer, primaryKey: true }
+      result_id: { type: integer, ref: food_results.id, unique: true }
+      reviewer: { type: string, enum: [demo-reviewer] }
+      reviewed_at: { type: datetime, after: result_id.entered_at, within: 1 }
+  water_reports:
+    rows: 4
+    columns:
+      id: { type: integer, primaryKey: true }
+      review_id: { type: integer, ref: water_reviews.id, unique: true }
+      template_version: { type: string, enum: ['demo-water-report@1'] }
+      issued_at: { type: datetime, after: review_id.reviewed_at, within: 1 }
+  food_reports:
+    rows: 4
+    columns:
+      id: { type: integer, primaryKey: true }
+      review_id: { type: integer, ref: food_reviews.id, unique: true }
+      template_version: { type: string, enum: ['demo-food-report@1'] }
+      issued_at: { type: datetime, after: review_id.reviewed_at, within: 1 }

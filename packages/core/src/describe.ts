@@ -34,13 +34,16 @@ export function columnRules(c: Column): string[] {
   if (c.ref) rules.push(c.unique ? `one-to-one link to ${c.ref}` : `links to ${c.ref}`);
   else if (c.unique && !c.primaryKey) rules.push("unique");
   if (c.ref && c.distribution === "zipf") rules.push("some parents get many more rows (zipf)");
-  if (c.maxPerParent) rules.push(`at most ${c.maxPerParent} per parent`);
-  if (c.minPerParent) rules.push(`at least ${c.minPerParent} per parent`);
+  if (c.maxPerParent && c.maxPerParent === c.minPerParent) rules.push(`exactly ${c.maxPerParent} per parent`);
+  else {
+    if (c.maxPerParent) rules.push(`at most ${c.maxPerParent} per parent`);
+    if (c.minPerParent) rules.push(`at least ${c.minPerParent} per parent`);
+  }
   if (c.enum) rules.push(`one of ${list(c.enum)}${c.enumWeights ? " (weighted)" : ""}`);
   if (c.min !== undefined && c.max !== undefined) rules.push(`${c.min} to ${c.max}`);
   else if (c.min !== undefined) rules.push(`from ${c.min}`);
   else if (c.max !== undefined) rules.push(`up to ${c.max}`);
-  if (c.after) rules.push(c.within ? `after ${c.after}, within ${c.within} days` : `after ${c.after}`);
+  if (c.after) rules.push(c.within ? `after ${c.after}, within ${c.within} day${c.within === 1 ? "" : "s"}` : `after ${c.after}`);
   if (c.pattern) rules.push(`matches ${c.pattern}`);
   if (c.faker) rules.push(`faker ${c.faker}`);
   if (c.llm) rules.push("written by a language model");

@@ -253,6 +253,7 @@ shipped_at: { type: date, after: placed_at, within: 14 }     # same row, at most
           ["`pharmacovigilance.yaml`", "Post-marketing drug safety reports with date chains and reports concentrated on a few products"],
           ["`manufacturing-quality.yaml`", "GMP batches, material lots, QC results, stability studies, deviations with CAPAs, calibration"],
           ["`supply-chain.yaml`", "Serialized track and trace from manufacturer to dispensing, plus suspect-product investigations"],
+          ["`lab-food-environmental.yaml`", "A food and environmental testing lab: order to report date chains, two orders per client, stage tables that leave some work pending"],
         ] } },
         { note: "The clinical schemas are synthetic: names, identifiers and codes are illustrative, never real patients." },
       ] },
