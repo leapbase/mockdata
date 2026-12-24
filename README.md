@@ -29,7 +29,10 @@ npx mockdata generate examples/shop.yaml -o out -f csv        # one CSV per tabl
 # CSV cells of text starting with = + - @ get a leading quote so spreadsheets do not run them as formulas
 npx mockdata generate examples/shop.yaml -s 123               # same seed = same data
 npx mockdata validate examples/shop.yaml                      # check a schema without generating
+npx mockdata describe examples/shop.yaml                      # tables, column rules in plain words, first 5 rows
 ```
+
+`describe` prints each table with its columns and their rules in plain words ("links to customers.id", "after placed_at"), then the first rows of each table: exactly the start of `generate` with the same seed. `-n/--rows` sets how many (0 to 100, 0 for none), `-s` overrides the seed and `--json` prints `{seed, tables, samples}`. Columns a language model writes are left empty; `describe` never calls a model.
 
 ### Seed an existing database
 

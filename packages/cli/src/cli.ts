@@ -8,6 +8,7 @@ import { assertRowBudget } from "./confined.js";
 import { loadEnv } from "./env.js";
 import { runInfer } from "./infer.js";
 import { runSeed } from "./seed/command.js";
+import { runDescribe } from "./describe.js";
 
 export { loadEnv };
 export { toYaml } from "./infer.js";
@@ -28,6 +29,9 @@ const HELP = `mockdata - synthetic data generator
 Usage:
   mockdata generate <schema.(yaml|yml|json)> [options]
   mockdata validate <schema.(yaml|yml|json)>
+  mockdata describe <schema> [--rows n] [--json]
+                                           tables, column rules in plain words and sample rows
+                                           (run "mockdata describe --help")
   mockdata infer <source> [options]        build a schema from a database, OpenAPI/JSON Schema, or sample data
                                            (run "mockdata infer --help")
   mockdata seed <schema> --target <env:NAME|sqlite:path|file.db> [--apply]
@@ -131,6 +135,7 @@ export async function run(argv: string[], io: IO): Promise<number> {
   }
   if (command === "infer") return runInfer(rest, io);
   if (command === "seed") return runSeed(rest, io);
+  if (command === "describe") return runDescribe(rest, io);
   if (command !== "generate" && command !== "validate") {
     io.err(`Unknown command "${command}"\n\n${HELP}`);
     return 1;

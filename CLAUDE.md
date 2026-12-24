@@ -10,7 +10,7 @@ Open source under AGPL-3.0-or-later (`LICENSE`; `license` field in every `packag
 
 Implemented so far: `packages/core`, `packages/llm`, `packages/inputs`, `packages/cli`, `packages/mcp`, `packages/server`, `packages/web`. Run history and a visual schema builder are not built.
 
-`packages/cli/src/cli.ts` exports async `run(argv, io)`, which resolves to an exit code and never calls `process.exit`, so tests call it directly (`io.llm` injects a fake provider). `bin.ts` is a thin wrapper. Commands: `generate <schema> [-o dir] [-f json|ndjson|csv] [-s seed]`, `validate <schema>`, and `infer <source>` (see Input loaders). Without `-o` generate prints JSON to stdout; csv/ndjson need `-o`.
+`packages/cli/src/cli.ts` exports async `run(argv, io)`, which resolves to an exit code and never calls `process.exit`, so tests call it directly (`io.llm` injects a fake provider). `bin.ts` is a thin wrapper. Commands: `generate <schema> [-o dir] [-f json|ndjson|csv] [-s seed]`, `validate <schema>`, `describe <schema> [-n rows] [-s seed] [--json]` (`cli/src/describe.ts`: tables, column rules in plain words and the first rows of each table, no model calls) and `infer <source>` (see Input loaders). Without `-o` generate prints JSON to stdout; csv/ndjson need `-o`.
 
 ## Commands
 
@@ -46,6 +46,7 @@ Schema DSL points that are easy to miss:
 - `within: n` (with `after`) bounds a date to at most n days after its source, so gaps like a hospital stay stay realistic; `validate` re-checks it.
 - Cross-column rule is `after`: `"col"` for the same row, `"fkCol.parentCol"` to read through a foreign key to the parent row.
 - Output is deterministic per `seed` via a seeded Faker instance.
+- `describe.ts`: `describeSchema` (tables, columns, `columnRules` in plain words) and `sampleSchema` (first rows per table from a full `generate` with `deferLlm`, so they are exactly the start of `generate` with the same seed; model columns stay `undefined` and are listed in `pending`). Used by `mockdata describe` and by an embedding app's schema pages.
 
 - `pattern` is a small regex dialect (`pattern.ts` `compilePattern`): literals, `.`, classes, and `? * + {n} {n,m}` with counts up to 100. That is exactly what `faker.helpers.fromRegExp` expands; it writes anything else (`\d`, groups, `|`, anchors) out literally, so those are a `SchemaError`. `validate` re-checks with the same compiled matcher, which is linear in the value's length; never go back to an anchored `RegExp` there (adjacent `a+` terms backtrack exponentially even on a match).
 - Limits in `parseSchema` (`precheck`, before zod): 1,000 tables, 1,000 columns per table, and no table or column named after an `Object.prototype` member (`constructor`, `__proto__`, ...).

@@ -25,6 +25,34 @@ describe("cli", () => {
     expect(await exec("validate", example)).toMatchObject({ code: 0, out: "OK: 2 tables\n" });
   });
 
+  it("describes a schema in plain words with the first rows generate writes", async () => {
+    const { code, out } = await exec("describe", example, "-n", "3");
+    expect(code).toBe(0);
+    expect(out).toContain("orders: 100 rows\n");
+    expect(out).toMatch(/customer_id {2}integer {2}links to customers\.id; some parents get many more rows \(zipf\)\n/);
+    expect(out).toContain("First 3 rows of each table (seed 42):");
+    const generated = JSON.parse((await exec("generate", example)).out);
+    expect(out).toContain(`  ${generated.orders[1].id}   ${generated.orders[1].customer_id}  `);
+    const json = JSON.parse((await exec("describe", example, "--json", "-n", "2")).out);
+    expect(json.seed).toBe(42);
+    expect(json.tables[1].columns[1]).toEqual({ name: "customer_id", type: "integer", rules: ["links to customers.id", "some parents get many more rows (zipf)"] });
+    expect(json.samples[1].rows).toEqual(generated.orders.slice(0, 2));
+  });
+
+  it("describes model-written columns without calling a model, and checks its options", async () => {
+    const llm = await exec("describe", llmExample, "-n", "1");
+    expect(llm.code).toBe(0);
+    expect(llm.out).toContain("(model)");
+    const json = JSON.parse((await exec("describe", llmExample, "--json", "-n", "1")).out);
+    const reviews = json.samples.find((s: { pending: string[] }) => s.pending.length > 0);
+    expect(reviews.rows[0][reviews.pending[0]]).toBeNull();
+    expect((await exec("describe", example, "-n", "0")).out).not.toContain("First");
+    expect((await exec("describe", example, "-n", "101")).code).toBe(1);
+    expect((await exec("describe", example, "-s", "x")).code).toBe(1);
+    expect((await exec("describe")).code).toBe(1);
+    expect((await exec("describe", "--help")).out).toContain("mockdata describe");
+  });
+
   it("prints JSON for all tables by default", async () => {
     const { code, out } = await exec("generate", example);
     const data = JSON.parse(out);

@@ -302,7 +302,7 @@ shipped_at: { type: date, after: placed_at, within: 14 }     # same row, at most
   },
   {
     slug: "cli", title: "Command line", group: "Using mockdata", icon: "terminal",
-    summary: "The mockdata command: generate, validate, infer and seed. Also usable as a library.",
+    summary: "The mockdata command: generate, validate, describe, infer and seed. Also usable as a library.",
     sections: [
       { id: "generate", title: "generate", blocks: [
         { code: `mockdata generate <schema.(yaml|yml|json)> [options]
@@ -315,6 +315,10 @@ shipped_at: { type: date, after: placed_at, within: 14 }     # same row, at most
       { id: "validate", title: "validate", blocks: [
         { code: `mockdata validate <schema.(yaml|yml|json)>` },
         { p: "Checks a schema without generating anything." },
+      ] },
+      { id: "describe", title: "describe", blocks: [
+        { code: `mockdata describe <schema.(yaml|yml|json)> [-n rows] [-s seed] [--json]` },
+        { p: "Prints each table with its columns and their rules in plain words, then the first rows of each table: exactly the start of `generate` with the same seed. `-n` sets how many rows (0 to 100, default 5), `--json` prints the same as JSON. Columns a language model writes are left empty: `describe` never calls a model." },
       ] },
       { id: "infer", title: "infer", blocks: [
         { code: `mockdata infer <source> [-o schema.yaml] [--rows n] [--force] [--no-enums] [--from kind] [--pg-schema name]` },
@@ -330,7 +334,7 @@ mockdata seed schema.yaml --target env:TEST_DATABASE_URL --apply` },
       ] },
       { id: "library", title: "Use it as a library", blocks: [
         { p: "Inside the repository (npm workspaces):" },
-        { code: `import { generate } from "@mockdata/core";            // deterministic, synchronous
+        { code: `import { generate, describeSchema, sampleSchema } from "@mockdata/core";  // deterministic, synchronous
 import { generateWithLlm } from "@mockdata/llm";      // also fills llm columns
 import { inferFromSource } from "@mockdata/inputs";   // schema from a db / file / folder
 
