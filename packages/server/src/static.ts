@@ -19,6 +19,9 @@ const TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  // sitemap.xml and downloadable sample datasets a build may write (see the prerender plugin's `files`).
+  ".xml": "application/xml; charset=utf-8",
+  ".zip": "application/zip",
 };
 
 /** Scripts and connections only from this origin: text from an LLM or a schema can never run code in the page. */
@@ -28,7 +31,7 @@ export const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-sr
 export const isDocsPath = (pathname: string) => /^\/docs(\/[a-z0-9-]+)?\/?$/.test(pathname);
 
 /** Text worth compressing; fonts and images are compressed already. */
-const COMPRESSIBLE = new Set([".html", ".js", ".css", ".svg", ".json", ".map", ".txt"]);
+const COMPRESSIBLE = new Set([".html", ".js", ".css", ".svg", ".json", ".map", ".txt", ".xml"]);
 /** Below this, compression saves less than its headers cost. */
 const MIN_COMPRESS = 1024;
 type Encoding = "br" | "gzip";

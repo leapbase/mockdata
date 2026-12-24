@@ -197,6 +197,10 @@ describe("static files", () => {
     expect((await get("/f.woff2")).headers.get("content-type")).toBe("font/woff2");
     writeFileSync(join(staticDir, "robots.txt"), "User-agent: *");
     expect((await get("/robots.txt")).headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    writeFileSync(join(staticDir, "sitemap.xml"), "<urlset/>");
+    expect((await get("/sitemap.xml")).headers.get("content-type")).toBe("application/xml; charset=utf-8");
+    writeFileSync(join(staticDir, "sample.zip"), "PK");
+    expect((await get("/sample.zip")).headers.get("content-type")).toBe("application/zip");
   });
 
   it("answers a public page with the file the build wrote for it, and the workspace with the plain page", async () => {
