@@ -199,6 +199,31 @@ describe("static files", () => {
     expect((await get("/robots.txt")).headers.get("content-type")).toBe("text/plain; charset=utf-8");
   });
 
+  it("answers a public page with the file the build wrote for it, and the workspace with the plain page", async () => {
+    const staticDir = mkdtempSync(join(tmpdir(), "mockdata-static-"));
+    writeFileSync(join(staticDir, "index.html"), "<h1>plain</h1>");
+    mkdirSync(join(staticDir, "_pages", "docs"), { recursive: true });
+    writeFileSync(join(staticDir, "_pages", "index.html"), "<h1>landing</h1>");
+    writeFileSync(join(staticDir, "_pages", "docs.html"), "<h1>docs home</h1>");
+    writeFileSync(join(staticDir, "_pages", "docs", "cli.html"), "<h1>cli page</h1>");
+    const { get } = await boot({ staticDir });
+    const body = async (p: string) => {
+      const r = await get(p);
+      expect(r.status, p).toBe(200);
+      expect(r.headers.get("content-type"), p).toBe("text/html; charset=utf-8");
+      return r.raw;
+    };
+    expect(await body("/")).toContain("landing");
+    expect(await body("/docs")).toContain("docs home");
+    expect(await body("/docs/")).toContain("docs home");
+    expect(await body("/docs/cli")).toContain("cli page");
+    expect(await body("/docs/cli/")).toContain("cli page");
+    // A page the build did not write falls back to the app page; /app never gets a public page's text.
+    expect(await body("/docs/schema")).toContain("plain");
+    expect(await body("/app")).toContain("plain");
+    expect(await body("/app/")).toContain("plain");
+  });
+
   it("answers a health check with nothing but ok", async () => {
     const { get, call } = await boot();
     const r = await get("/healthz");

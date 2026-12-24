@@ -79,7 +79,12 @@ export async function serveStatic(
   if (rel.includes("\0")) throw new HttpError(400, "Bad path");
   // The workspace (/app) and the documentation (/docs, /docs/<page>) are routes of the same page, so serve index.html.
   // A hosted layer may add pages of its own (`HostedPlugin.pagePaths`), with or without a trailing slash.
-  if (rel === "/app" || rel === "/app/" || isDocsPath(rel) || (rel.length > 1 && pages.includes(rel.replace(/\/$/, "")))) rel = "/";
+  // A public page the build wrote as static HTML (`_pages/`, see web/src/seo/page.ts `pageFile`) is answered with that
+  // file, so it carries its own title and readable text; the workspace (/app) is always the plain page.
+  if (rel === "/" || isDocsPath(rel) || (rel.length > 1 && pages.includes(rel.replace(/\/$/, "")))) {
+    const own = rel === "/" ? "/_pages/index.html" : `/_pages${rel.replace(/\/$/, "")}.html`;
+    rel = existsSync(path.join(dir, own)) ? own : "/";
+  } else if (rel === "/app" || rel === "/app/") rel = "/";
   if (rel.endsWith("/")) rel += "index.html";
   const base = path.resolve(dir);
   const requested = path.join(base, rel);
