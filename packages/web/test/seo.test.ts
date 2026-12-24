@@ -2,9 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PAGES } from "../src/docs/content";
-import { LANDING_COPY } from "../src/landing/copy";
-import { blockHtml, escapeHtml, inlineHtml, landingHtml } from "../src/seo/html";
-import { docsPages, llmsTxt, pageFile, renderPage, sitemapXml, type PublicPage } from "../src/seo/page";
+import { blockHtml, escapeHtml, inlineHtml } from "../src/seo/html";
+import { docsPages, pageFile, renderPage, type PublicPage } from "../src/seo/page";
 
 const SHELL = readFileSync(fileURLToPath(new URL("../index.html", import.meta.url)), "utf8");
 const PAGE: PublicPage = { path: "/docs/cli", title: "Command <line>", description: 'Say "hi" & go', body: "<main>text</main>" };
@@ -29,14 +28,6 @@ describe("crawlable HTML", () => {
     expect(blockHtml({ table: { head: ["A"], rows: [["`x`"]] } })).toContain("<td><code>x</code></td>");
     expect(blockHtml({ note: "careful", title: "Note" })).toBe("<aside><strong>Note</strong> careful</aside>");
     expect(blockHtml({ cards: [{ title: "T", href: "/docs/cli", body: "B" }] })).toContain('<a href="/docs/cli">T</a>');
-  });
-
-  it("puts the landing page's words in reading order", () => {
-    const html = landingHtml(LANDING_COPY.en);
-    const order = ["Realistic, related test data", "From schema to dataset", "More than random rows", "Questions, answered", "Stop hand-writing fixtures."];
-    const at = order.map((t) => html.indexOf(escapeHtml(t)));
-    expect(at.every((i) => i >= 0)).toBe(true);
-    expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 });
 
@@ -80,16 +71,5 @@ describe("public pages", () => {
   it("refuses a shell it cannot fill rather than writing a page without text", () => {
     expect(() => renderPage(SHELL.replace('<div id="root"></div>', '<div id="root">x</div>'), PAGE)).toThrow(/#root/);
     expect(() => renderPage(SHELL.replace(/<title>.*<\/title>/, ""), PAGE)).toThrow(/title/);
-  });
-
-  it("lists pages in sitemap.xml and llms.txt", () => {
-    const pages = [{ ...PAGE, path: "/", title: "Home" }, ...docsPages().slice(0, 2)];
-    const xml = sitemapXml("https://example.com", pages);
-    expect(xml).toContain("<loc>https://example.com/</loc>");
-    expect(xml).toContain("<loc>https://example.com/docs</loc>");
-    const txt = llmsTxt("https://example.com", { name: "mockdata", summary: "Test data." }, pages);
-    expect(txt.startsWith("# mockdata\n\n> Test data.\n")).toBe(true);
-    expect(txt).toContain("## Pages\n\n- [Home](https://example.com/)");
-    expect(txt).toContain("## Docs\n\n- [mockdata documentation](https://example.com/docs)");
   });
 });

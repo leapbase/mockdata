@@ -35,7 +35,7 @@ function replaceOnce(html: string, pattern: RegExp, value: string, what: string)
 
 /**
  * The built index.html with this page's title, description, Open Graph text and body. With `origin` (the public site,
- * such as https://mockdata.com) the page also gets a canonical link and its own og:url.
+ * such as https://example.com) the page also gets a canonical link and its own og:url.
  */
 export function renderPage(shell: string, page: PublicPage, origin?: string): string {
   const title = escapeHtml(page.title);
@@ -51,20 +51,4 @@ export function renderPage(shell: string, page: PublicPage, origin?: string): st
   }
   if (page.head) html = replaceOnce(html, /<\/head>/, `${page.head}\n  </head>`, "</head>");
   return replaceOnce(html, /<div id="root"><\/div>/, `<div id="root">${page.body}</div>`, "empty #root");
-}
-
-/** sitemap.xml listing every page under the public origin. */
-export function sitemapXml(origin: string, pages: PublicPage[]): string {
-  const base = origin.replace(/\/$/, "");
-  const urls = pages.map((p) => `  <url><loc>${escapeHtml(base + p.path)}</loc></url>`).join("\n");
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
-}
-
-/** llms.txt (llmstxt.org): a short Markdown map of the site for language models and agents. */
-export function llmsTxt(origin: string, site: { name: string; summary: string }, pages: PublicPage[]): string {
-  const base = origin.replace(/\/$/, "");
-  const line = (p: PublicPage) => `- [${p.title}](${base + p.path}): ${p.description}`;
-  const docs = pages.filter((p) => p.path.startsWith("/docs"));
-  const other = pages.filter((p) => !p.path.startsWith("/docs"));
-  return [`# ${site.name}`, "", `> ${site.summary}`, "", ...(other.length ? ["## Pages", "", ...other.map(line), ""] : []), "## Docs", "", ...docs.map(line), ""].join("\n");
 }

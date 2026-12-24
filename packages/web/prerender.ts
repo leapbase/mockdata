@@ -1,6 +1,6 @@
 // Vite plugin: after `vite build`, write each public page as its own HTML file (see src/seo/page.ts). The entry module is
 // loaded through Vite's SSR loader with the same config, so it can import TypeScript sources and workspace packages as the
-// app does. Used by this package's vite.config.ts (documentation only) and by a hosted shell (landing page, docs, sitemap).
+// app does. Used by this package's vite.config.ts (documentation only) and by an embedding app with its own entry.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,10 +12,11 @@ const SEO_MODULE = fileURLToPath(new URL("./src/seo/page.ts", import.meta.url));
 
 /** What the entry module exports as default. */
 export interface PrerenderEntry {
-  /** Public origin, such as https://mockdata.com: adds canonical links, sitemap.xml and (with `site`) llms.txt. */
+  /** Public origin, such as https://example.com: each page gets a canonical link and its own og:url. */
   origin?: string;
-  site?: { name: string; summary: string };
   pages(): PublicPage[] | Promise<PublicPage[]>;
+  /** Extra files for the build root, by plain file name (such as a sitemap), made from the pages just written. */
+  files?(pages: PublicPage[]): Record<string, string> | Promise<Record<string, string>>;
 }
 
 export function prerender({ entry }: { entry: string }): Plugin {
@@ -40,9 +41,9 @@ export function prerender({ entry }: { entry: string }): Plugin {
         optimizeDeps: { noDiscovery: true, include: [] },
       });
       try {
-        const { llmsTxt, pageFile, renderPage, sitemapXml } = (await server.ssrLoadModule(SEO_MODULE)) as typeof import("./src/seo/page");
+        const { pageFile, renderPage } = (await server.ssrLoadModule(SEO_MODULE)) as typeof import("./src/seo/page");
         const mod = (await server.ssrLoadModule(path.resolve(config.root, entry))) as { default: PrerenderEntry };
-        const { origin, site, pages: list } = mod.default;
+        const { origin, pages: list, files } = mod.default;
         const pages = await list();
         const seen = new Set<string>();
         for (const p of pages) {
@@ -55,9 +56,9 @@ export function prerender({ entry }: { entry: string }): Plugin {
           await mkdir(path.dirname(file), { recursive: true });
           await writeFile(file, renderPage(shell, page, origin));
         }
-        if (origin) {
-          await writeFile(path.join(outDir, "sitemap.xml"), sitemapXml(origin, pages));
-          if (site) await writeFile(path.join(outDir, "llms.txt"), llmsTxt(origin, site, pages));
+        for (const [name, text] of Object.entries((await files?.(pages)) ?? {})) {
+          if (!/^[\w.-]+$/.test(name) || name.startsWith(".") || name === "index.html") throw new Error(`prerender: refusing extra file ${JSON.stringify(name)}`);
+          await writeFile(path.join(outDir, name), text);
         }
         config.logger.info(`prerendered ${pages.length} public pages${origin ? ` for ${origin}` : ""}`);
       } finally {
